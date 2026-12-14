@@ -1,0 +1,13 @@
+# Données locales — jamais publiées
+*.db
+*.db-journal
+.env
+cache/
+brut/
+*.log
+plex.json
+deja-proposes.json
+films-propositions.json
+notes-albums.json
+__pycache__/
+*.pyc
