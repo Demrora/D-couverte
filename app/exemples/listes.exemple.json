@@ -1,0 +1,34 @@
+{
+ "_aide": "Copier ce fichier en films/listes.json dans le dossier de données (/data). Toutes les rubriques sont facultatives.",
+ "franchises": {
+  "Star Wars": "Star Wars (saga suivie)",
+  "Studio Ghibli": "films d'animation japonais"
+ },
+ "thematiques": {
+  "Classiques de la SF": [
+   [
+    "Blade Runner",
+    1982,
+    "science-fiction"
+   ],
+   [
+    "2001: A Space Odyssey",
+    1968,
+    "science-fiction"
+   ]
+  ]
+ },
+ "ajouts": [
+  [
+   603,
+   "Mes ajouts",
+   "ajouté à la main"
+  ]
+ ],
+ "exclus": [
+  "Titre anglais d'un film à ne jamais proposer"
+ ],
+ "sagas_ignorees": [
+  "Début du nom anglais d'une saga à ignorer"
+ ]
+}

@@ -48,14 +48,29 @@ L'album n'est marqué « disponible » que lorsqu'il est **complet**.
 
 ## Films
 
-Les propositions sont calculées par les scripts du dossier `films/` (lancés par cron) ; l'application lit
-seulement le fichier `films-propositions.json` qu'ils produisent.
+L'onglet Films apparaît quand Radarr est réglé. Les propositions sont recalculées **chaque lundi** (et avec le bouton
+« Recharger ») par `app/films.py`, dans le conteneur lui-même : ni cron ni script à installer.
 
-- Sources : sagas incomplètes, recommandations à partir des films possédés, franchises suivies.
-- Rubriques : grands acteurs, réalisateurs préférés, grands classiques, sorties récentes bien notées.
-- Filtres : note IMDb ≥ 7, au moins 5 000 votes, au moins 60 minutes, film déjà sorti.
-- Un film demandé est ajouté à Radarr **sans recherche** ; `distribuer.py` lance ensuite les recherches petit à petit
-  (nombre de téléchargements actifs limité, espace disque et NAS vérifiés).
+- **Objectif** réglable (1 000 films par défaut), compté sur les bibliothèques de films que vous choisissez.
+- **Sources** : films manquants des sagas commencées, recommandations à partir des films possédés (pondérées par ce qui
+  a été vu), et vos listes personnelles.
+- **Rubriques** : Sagas à compléter, Tes grands acteurs, Réalisateurs que tu aimes, Grands classiques,
+  Sorties récentes bien notées, Dans la lignée de tes films, plus vos rubriques à thème.
+- **Filtres** : note IMDb ≥ 7, au moins 5 000 votes, au moins 60 minutes, film déjà sorti.
+- **« Recharger »** remplace les propositions ; celles qui n'ont pas été demandées sont écartées pendant 6 mois.
+- **File d'attente** : un film demandé est ajouté à Radarr **sans recherche**. Toutes les 15 minutes, Découverte lance
+  quelques recherches seulement s'il reste de la place (nombre de téléchargements simultanés, espace disque libre,
+  NAS qui répond : tout est réglable). Un téléchargement bloqué depuis 24 h ne compte pas ; à partir de 3 bloqués,
+  la file se met en pause.
+
+Les fiches de films viennent de l'API publique de métadonnées utilisée par Radarr (`api.radarr.video`), avec un cache
+de 60 jours et une pause entre deux requêtes. Le premier calcul peut prendre une heure.
+
+### Listes personnelles
+
+Le fichier `films/listes.json` du dossier de données (`/data`) est créé vide au premier calcul. On peut y ajouter des
+franchises suivies, des rubriques à thème, des films ajoutés ou exclus à la main : voir
+[`app/exemples/listes.exemple.json`](app/exemples/listes.exemple.json).
 
 ## Indice composite des albums (★ /10)
 
@@ -69,15 +84,17 @@ seulement le fichier `films-propositions.json` qu'ils produisent.
 Aucune étoile n'est affichée si les sources sont insuffisantes. Les sites dont les conditions d'utilisation interdisent
 la lecture automatique ne sont **pas** utilisés, et ce dépôt ne contient aucun « scraper ».
 
-Pour reconstruire les notes : télécharger `reviews.csv` du jeu de données Pitchfork dans
-`notes-albums/brut/pitchfork-hf.csv`, puis lancer `notes-albums/wikidata.py` et `notes-albums/construire.py`.
+Les notes sont mises à jour **chaque dimanche** par `app/notes_albums.py`, dans le conteneur. Pour ajouter les critiques
+Pitchfork (facultatif) : télécharger `reviews.csv` du jeu de données sur Hugging Face et le déposer dans
+`/data/notes-albums/pitchfork.csv`.
 
 ## Installation
 
 Prérequis : Docker Compose, **Lidarr**, et **Plex ou Jellyfin** (Emby fonctionne aussi en général).
 Facultatif : **Prowlarr** (vérification de la qualité, recherche de secours), **Radarr** (onglet Films).
 
-1. Copier `app/app.py` sur la machine qui fait tourner Docker (par exemple dans `./decouverte/app.py`).
+1. Copier les fichiers du dossier `app/` (`app.py`, `films.py`, `notes_albums.py`) sur la machine qui fait tourner
+   Docker, par exemple dans `./decouverte/`.
 2. Ajouter le service de [`app/compose-extrait.yaml`](app/compose-extrait.yaml) à votre `docker-compose.yaml`
    et adapter les chemins de gauche.
 3. `docker compose up -d decouverte`, puis ouvrir `http://<votre-serveur>:8689`.
@@ -85,7 +102,8 @@ Facultatif : **Prowlarr** (vérification de la qualité, recherche de secours), 
    - choisir **Plex** ou **Jellyfin**, saisir l'adresse et la clé, puis « Tester la connexion » ;
    - saisir l'adresse et la clé de **Lidarr**, « Tester la connexion » : les menus des profils et du dossier se remplissent ;
    - choisir la **qualité** : « Sans perte uniquement » ou « Toutes qualités » ;
-   - facultatif : **Prowlarr** (puis marquer des indexeurs comme « Préféré » ou « Ignoré ») et **Radarr** ;
+   - facultatif : **Prowlarr** (puis marquer des indexeurs comme « Préféré » ou « Ignoré ») ;
+   - facultatif : **Radarr** pour l'onglet Films (profil, dossier, objectif, bibliothèques, file d'attente) ;
    - saisir un **contact pour MusicBrainz** (exigé par leur service), puis **Enregistrer**.
 5. Le premier calcul démarre (quelques minutes). Il est ensuite refait chaque nuit.
 
@@ -109,11 +127,16 @@ Pour tester sans rien télécharger : variable `SANS_TACHES=1`.
 ## Structure du dépôt
 
 ```
-app/           l'application (serveur + page) et sa configuration d'exemple
-docs/          captures d'écran
+app/app.py            serveur, page web, suggestions d'albums, réglages
+app/films.py          onglet Films : propositions et file d'attente des téléchargements
+app/notes_albums.py   indice composite des albums (Wikidata, Pitchfork)
+app/exemples/         exemple de listes personnelles
+app/env.exemple       variables facultatives (valeurs de départ des réglages)
+app/compose-extrait.yaml   service Docker Compose
+docs/                 captures d'écran
 ```
 
-À venir : `films/` (calcul des propositions de films), `notes-albums/` (indice des albums), `cron/` (tâches planifiées).
+Tout est en Python standard : aucune dépendance à installer.
 
 ## Licence
 

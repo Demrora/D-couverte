@@ -9,7 +9,10 @@ import urllib.error, urllib.parse, urllib.request
 from collections import defaultdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "2.8"
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import films, notes_albums      # modules voisins (même dossier)
+
+VERSION = "2.9"
 # Réglages modifiables dans la page « Réglages » (⚙) : voir REGLAGES et appliquer_reglages() plus bas.
 # Les valeurs ci-dessous ne sont que provisoires, avant la lecture de la base.
 SERVEUR, PLEX_URL, PLEX_TOKEN, JELLYFIN_URL, JELLYFIN_KEY, JELLYFIN_USER, MB_CONTACT = "plex", "", "", "", "", "", ""
@@ -17,12 +20,13 @@ LIDARR = LIDARR_KEY = PROWLARR = PROWLARR_KEY = RADARR = RADARR_KEY = RACINE = "
 PROFIL_QUALITE = PROFIL_META = PROFIL_META_TOUT = PROFIL_FILMS = 0
 QUALITE, PERIODE, JOURS_ECOUTES, RESERVE, AFFICHES, HEURE_RECALCUL_UTC = "sans_perte", "3month", 90, 180, 60, 2
 INDEXEURS_EXCLUS, INDEXEURS_PREFERES = [], []
-FILMS_FICHIER = "/data/films-propositions.json"          # propositions calculées par les scripts du dossier films/
-FILMS_RECHARGER = "/data/films-recharger.demande"       # bouton « Recharger » : l'hôte le voit (cron chaque minute) et recalcule
-FILMS_RECHARGE_EN_COURS = "/data/films-recharger.en-cours"
+FILMS_OBJECTIF, FILMS_BIBS, FILMS_DOSSIER, FILMS_DOSSIER_ANIM = 1000, [], "", ""
 # Réglages d'installation (chemins vus DANS le conteneur) : variables d'environnement seulement
 MUSIQUE = os.environ.get("MUSIQUE_LOCALE", "/musique")          # bibliothèque musicale montée en lecture seule (facultatif)
 DB = os.environ.get("DB", "/data/decouverte.db")
+DATA = os.path.dirname(DB) or "."
+FILMS_FICHIER = os.path.join(DATA, "films-propositions.json")     # calculé par films.py
+NOTES_FICHIER = os.path.join(DATA, "notes-albums.json")           # calculé par notes_albums.py
 COURSES = os.environ.get("COURSES", "/courses/suivi-courses.csv")   # liste de courses externe (facultatif, lecture seule)
 PORT = int(os.environ.get("PORT", "8689"))
 NB_TOP, NB_SIMILAIRES, ALBUMS_PAR_ARTISTE = 40, 15, 3
@@ -118,6 +122,15 @@ REGLAGES = {   # clé : (variable d'environnement, défaut, secret)
     "radarr_url": ("RADARR_URL", "http://radarr:7878", False),
     "radarr_cle": ("RADARR_API_KEY", "", True),
     "profil_films": ("PROFIL_FILMS", "", False),
+    "films_dossier": ("FILMS_DOSSIER", "", False),                 # dossier racine Radarr des films
+    "films_dossier_animation": ("FILMS_DOSSIER_ANIMATION", "", False),  # facultatif : films d'animation
+    "films_objectif": ("FILMS_OBJECTIF", "1000", False),
+    "films_bibliotheques": ("FILMS_BIBLIOTHEQUES", "", False),     # bibliothèques comptées pour l'objectif (vide = toutes)
+    "films_max_actifs": ("FILMS_MAX_ACTIFS", "6", False),
+    "films_max_passage": ("FILMS_MAX_PASSAGE", "4", False),
+    "films_min_libre_go": ("FILMS_MIN_LIBRE_GO", "25", False),
+    "films_chemin_disque": ("FILMS_CHEMIN_DISQUE", "", False),     # dossier (dans le conteneur) dont on surveille l'espace libre
+    "films_chemin_nas": ("FILMS_CHEMIN_NAS", "", False),           # dossier (dans le conteneur) qui doit répondre
     "periode": ("PERIODE", "3month", False),
     "reserve": ("RESERVE", "180", False),
     "affiches": ("AFFICHES", "60", False),
@@ -150,6 +163,7 @@ def appliquer_reglages(v=None):
     global LIDARR, LIDARR_KEY, PROWLARR, PROWLARR_KEY, RADARR, RADARR_KEY, RACINE
     global PROFIL_QUALITE, PROFIL_META, PROFIL_META_TOUT, PROFIL_FILMS, QUALITE, PERIODE, JOURS_ECOUTES
     global RESERVE, AFFICHES, HEURE_RECALCUL_UTC, INDEXEURS_EXCLUS, INDEXEURS_PREFERES
+    global FILMS_OBJECTIF, FILMS_BIBS, FILMS_DOSSIER, FILMS_DOSSIER_ANIM
     v = v or lire_reglages()
     REG.clear(); REG.update(v)
     url = lambda k: str(v[k] or "").strip().rstrip("/")
@@ -171,6 +185,15 @@ def appliquer_reglages(v=None):
     RESERVE, AFFICHES = _entier(v["reserve"], 180) or 180, _entier(v["affiches"], 60) or 60
     HEURE_RECALCUL_UTC = min(_entier(v["heure_recalcul_utc"], 2), 23)
     INDEXEURS_EXCLUS, INDEXEURS_PREFERES = _liste(v["indexeurs_exclus"]), _liste(v["indexeurs_preferes"])
+    FILMS_OBJECTIF, FILMS_BIBS = _entier(v["films_objectif"], 1000) or 1000, _liste(v["films_bibliotheques"])
+    FILMS_DOSSIER, FILMS_DOSSIER_ANIM = str(v["films_dossier"] or "").strip(), str(v["films_dossier_animation"] or "").strip()
+    films.CFG.clear()
+    films.CFG.update(data=DATA, fichier=FILMS_FICHIER, ua=UA, serveur=SERVEUR, plex_url=PLEX_URL, plex_token=PLEX_TOKEN,
+                     jellyfin_url=JELLYFIN_URL, jellyfin_cle=JELLYFIN_KEY, jellyfin_utilisateur=JELLYFIN_USER,
+                     radarr_url=RADARR, radarr_cle=RADARR_KEY, objectif=FILMS_OBJECTIF, bibliotheques=FILMS_BIBS,
+                     max_actifs=_entier(v["films_max_actifs"], 6), max_par_passage=_entier(v["films_max_passage"], 4),
+                     min_libre_go=_entier(v["films_min_libre_go"], 25), chemin_disque=str(v["films_chemin_disque"] or "").strip(),
+                     chemin_nas=str(v["films_chemin_nas"] or "").strip())
 
 
 def manquants():
@@ -191,7 +214,7 @@ def manquants():
 
 
 def films_actifs():
-    return bool(RADARR and RADARR_KEY and PROFIL_FILMS)
+    return bool(RADARR and RADARR_KEY and PROFIL_FILMS and FILMS_DOSSIER)
 
 
 def nom_serveur():
@@ -250,13 +273,19 @@ def tester_service(service, url, cle):
     try:
         if service == "plex":
             d = http_json(f"{url}/library/sections", {"X-Plex-Token": cle}, timeout=15) or {}
-            secs = [x.get("title") for x in (d.get("MediaContainer") or {}).get("Directory", []) if x.get("type") == "artist"]
-            return {"ok": True, "message": "Plex répond" + (f" · musique : {', '.join(secs)}" if secs else " · aucune bibliothèque de musique trouvée")}
+            dirs = (d.get("MediaContainer") or {}).get("Directory", [])
+            secs = [x.get("title") for x in dirs if x.get("type") == "artist"]
+            return {"ok": True, "message": "Plex répond" + (f" · musique : {', '.join(secs)}" if secs else " · aucune bibliothèque de musique trouvée"),
+                    "bibs_films": [x.get("title") for x in dirs if x.get("type") == "movie"]}
         if service == "jellyfin":
             h = {"Authorization": f'MediaBrowser Token="{cle}"', "X-Emby-Token": cle}
             info = http_json(f"{url}/System/Info", h, timeout=15) or {}
             users = [u.get("Name") for u in (http_json(f"{url}/Users", h, timeout=15) or [])]
-            return {"ok": True, "message": f"{info.get('ProductName') or 'Jellyfin'} {info.get('Version', '')} répond", "utilisateurs": users}
+            try:                                    # bibliothèques de films (facultatif : réservé aux administrateurs)
+                bibs = [b.get("Name") for b in (http_json(f"{url}/Library/VirtualFolders", h, timeout=15) or []) if b.get("CollectionType") == "movies"]
+            except Exception:
+                bibs = []
+            return {"ok": True, "message": f"{info.get('ProductName') or 'Jellyfin'} {info.get('Version', '')} répond", "utilisateurs": users, "bibs_films": bibs}
         if service == "lidarr":
             h = {"X-Api-Key": cle}
             st = http_json(f"{url}/api/v1/system/status", h, timeout=15) or {}
@@ -271,7 +300,8 @@ def tester_service(service, url, cle):
             h = {"X-Api-Key": cle}
             st = http_json(f"{url}/api/v3/system/status", h, timeout=15) or {}
             return {"ok": True, "message": f"Radarr {st.get('version', '')} répond",
-                    "profils": [{"id": x["id"], "nom": x["name"]} for x in http_json(f"{url}/api/v3/qualityprofile", h, timeout=15) or []]}
+                    "profils": [{"id": x["id"], "nom": x["name"]} for x in http_json(f"{url}/api/v3/qualityprofile", h, timeout=15) or []],
+                    "dossiers": [x["path"] for x in http_json(f"{url}/api/v3/rootfolder", h, timeout=15) or []]}
     except urllib.error.HTTPError as e:
         return {"ok": False, "message": "Clé refusée" if e.code in (401, 403) else f"Le service répond avec l'erreur {e.code}"}
     except Exception as e:
@@ -428,8 +458,8 @@ def films_propositions():
     attente = sorted((m for m in radarr_films.values() if tag in (m.get("tags") or []) and not m.get("hasFile")), key=lambda m: m.get("added", ""))
     rang = {m["tmdbId"]: i + 1 for i, m in enumerate(attente)}
     doc["en_attente"] = len(attente)
-    try:                                       # films d'anime rangés dans la saison 0 de leur série (ranger_series.py, hôte)
-        en_serie = json.load(open("/data/films-en-serie.json", encoding="utf-8"))
+    try:                                       # facultatif : films rangés ailleurs par un script de l'utilisateur (tmdb -> libellé)
+        en_serie = json.load(open(os.path.join(DATA, "films-en-serie.json"), encoding="utf-8"))
     except Exception:
         en_serie = {}
     for f in doc["films"]:
@@ -450,7 +480,8 @@ def films_propositions():
             f["statut"] = "demandé"
     doc["demandes"] = sum(1 for f in doc["films"] if f["statut"])
     doc["arrives"] = sum(1 for f in doc["films"] if f["statut"] == "disponible")
-    doc["recharge"] = os.path.exists(FILMS_RECHARGER) or os.path.exists(FILMS_RECHARGE_EN_COURS)
+    doc["recharge"] = films.etat["en_cours"]
+    doc["calcul_erreur"] = films.etat["erreur"]
     return doc
 
 
@@ -463,9 +494,11 @@ def demander_film(tmdb, rafraichir=True):
     if tmdb in radarr_films:
         return 409, "déjà demandé"
     m = radarr(f"movie/lookup/tmdb?tmdbId={tmdb}")
+    dossier = FILMS_DOSSIER_ANIM if FILMS_DOSSIER_ANIM and "Animation" in (f.get("genres") or []) else FILMS_DOSSIER
+    f["dossier"] = dossier or f.get("dossier")
     m.update({"qualityProfileId": PROFIL_FILMS, "rootFolderPath": f["dossier"], "monitored": True, "tags": [etiquette_attente()],
               "minimumAvailability": "released", "addOptions": {"searchForMovie": False, "monitor": "movieOnly"}})
-    radarr("movie", "POST", m)                 # pas de recherche ici : le distributeur de l'hôte la lance à son tour
+    radarr("movie", "POST", m)                 # pas de recherche ici : le distributeur (films.distribuer) la lance à son tour
     if rafraichir:
         etat_radarr(force=True)
     log("films : mis en file d'attente", f["titre"], f"({f['annee']})", "->", f["dossier"])
@@ -759,7 +792,6 @@ def dispo_flac(artiste, album):
 
 
 # ------------------------------------------------------------------ indice composite des albums (2026-12-14)
-NOTES_FICHIER = "/data/notes-albums.json"     # fabriqué par notes-albums/construire.py (Wikidata + Pitchfork)
 _notes = {"t": 0, "d": {"wd": {}, "pf": {}}}
 
 
@@ -1308,8 +1340,21 @@ def retirer(mbid, arreter):
 
 
 # ------------------------------------------------------------------ tâches de fond
+def en_fond(f, *a):
+    threading.Thread(target=f, args=a, daemon=True).start()
+
+
+def maj_notes():
+    try:
+        notes_albums.mettre_a_jour(DATA, UA)
+    except Exception as e:
+        log("notes des albums", e)
+
+
 def boucle():
-    dernier_jour = None
+    """Toutes les minutes : suivi des albums demandés. Chaque nuit : suggestions. Toutes les 15 min : file d'attente des
+    films. Chaque lundi : propositions de films. Chaque dimanche : notes des albums."""
+    dernier_jour, dernier_films, dernier_notes, derniere_file = None, None, None, 0
     while True:
         if manquants():                       # pas encore réglé : on attend la page « Réglages »
             time.sleep(60); continue
@@ -1321,6 +1366,21 @@ def boucle():
         if t.tm_hour == HEURE_RECALCUL_UTC and dernier_jour != t.tm_yday:
             dernier_jour = t.tm_yday
             calculer()
+        if films_actifs():
+            if time.time() - derniere_file > 15 * 60:
+                derniere_file = time.time()
+                try:
+                    films.distribuer()
+                except Exception as e:
+                    log("films : file d'attente", e)
+            premier = not os.path.exists(FILMS_FICHIER) and dernier_films is None
+            if premier or (t.tm_wday == 0 and t.tm_hour == (HEURE_RECALCUL_UTC + 1) % 24 and dernier_films != t.tm_yday):
+                dernier_films = t.tm_yday
+                en_fond(films.recalculer)
+        if (not os.path.exists(NOTES_FICHIER) and dernier_notes is None) or \
+                (t.tm_wday == 6 and t.tm_hour == (HEURE_RECALCUL_UTC + 2) % 24 and dernier_notes != t.tm_yday):
+            dernier_notes = t.tm_yday
+            en_fond(maj_notes)
         time.sleep(60)
 
 
@@ -1583,6 +1643,7 @@ body[data-v=F] .fiche{background:#1f1f1f}
 .reg-info{background:color-mix(in srgb,var(--accent) 16%,transparent);border-radius:14px;padding:12px 14px;margin:0 0 14px;font-size:14px;line-height:1.45}
 .reg-fin{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:6px 0 8px}
 .reg-note{color:var(--doux);font-size:12px;line-height:1.45}
+details.champ summary{cursor:pointer;font-size:14px;margin-top:6px}small.reg-note{display:block;margin-top:12px}
 </style></head><body data-v="D">
 <div id="vueD">
 <section class="hero"><div class="hero-h"><div class="logo"><i></i></div>
@@ -1603,7 +1664,7 @@ body[data-v=F] .fiche{background:#1f1f1f}
 </div>
 <div id="vueF" hidden>
 <section class="hero"><div class="hero-h"><div class="logo"><i></i></div>
-<div><h1>Films</h1><div class="sous" id="sousF">Propositions pour atteindre 1000 films</div></div><div class="esp"></div></div>
+<div><h1>Films</h1><div class="sous" id="sousF">Propositions de films pour ta bibliothèque</div></div><div class="esp"></div></div>
 <div class="onglets"><button class="onglet on" data-sf="p" onclick="sousF('p')">Propositions<b id="nFP" hidden></b></button><button class="onglet" data-sf="d" onclick="sousF('d')">Mes demandes<b id="nFD" hidden></b></button></div></section>
 <div class="films-tete" id="teteF"></div>
 <div id="zF"><div class="prog" style="padding:0 16px"><span class="spin"></span>Chargement des propositions…</div></div>
@@ -1691,14 +1752,17 @@ function sousF(o){SF=o;rendreFilms();window.scrollTo(0,0)}
 const LIB_F={"attente":"En file d'attente","demandé":"Recherche lancée","en téléchargement":"En téléchargement","disponible":"Dans la bibliothèque"};
 function duree(m){return m?`${Math.floor(m/60)} h ${String(m%60).padStart(2,"0")}`:""}
 async function chargerFilms(silencieux){const z=document.getElementById("zF");
- try{const r=await fetch("api/films");if(!r.ok)throw new Error(await r.text());FILMS=await r.json();rendreFilms();suivreRecharge()}
+ try{const r=await fetch("api/films");
+  if(r.status===503){z.innerHTML=`<div class="prog" style="padding:0 16px"><span class="spin"></span>${esc(await r.text())}</div>`;clearTimeout(ATTF);ATTF=setTimeout(()=>{if(V==="F")chargerFilms(true)},15000);return}
+  if(!r.ok)throw new Error(await r.text());FILMS=await r.json();rendreFilms();suivreRecharge()}
  catch(e){if(!silencieux)z.innerHTML=`<div class="vide">${esc(e.message)}<br><br><button class="btn ghost" onclick="chargerFilms()">Réessayer</button></div>`}}
 function rendreFilms(){const d=FILMS,z=document.getElementById("zF"),obj=d.objectif,pos=d.possedes;
  const LIBR=d.films.filter(f=>!f.statut),DEM=d.films.filter(f=>f.statut),n=LIBR.length;
  document.querySelectorAll("[data-sf]").forEach(b=>b.classList.toggle("on",b.dataset.sf===SF));
  const bP=document.getElementById("nFP"),bD=document.getElementById("nFD");bP.textContent=LIBR.length;bP.hidden=!LIBR.length;bD.textContent=DEM.length;bD.hidden=!DEM.length;
  const arr=d.arrives,dem=d.demandes-d.arrives,reste=Math.max(0,obj-pos-arr);
- document.getElementById("teteF").innerHTML=`<div class="objF"><b>${pos+arr}</b><span>/ ${obj} films dans ta bibliothèque Film</span></div>
+ document.getElementById("sousF").textContent=`Propositions pour atteindre ${obj} films`+(d.calcul_erreur?" · ⚠ "+d.calcul_erreur:"");
+ document.getElementById("teteF").innerHTML=`<div class="objF"><b>${pos+arr}</b><span>/ ${obj} films dans ta bibliothèque</span></div>
   <div class="jauge2" role="img" aria-label="${pos+arr} films sur ${obj}"><i style="width:${100*pos/obj}%;background:var(--accent)"></i><i style="width:${100*arr/obj}%;background:#3ccf8e"></i><i style="width:${100*dem/obj}%;background:#f5c51866"></i></div>
   <div class="jauge-l"><span><b style="background:var(--accent)"></b>${pos} au départ</span><span><b style="background:#3ccf8e"></b>${arr} arrivés</span><span><b style="background:#f5c51866"></b>${dem} demandés</span><span>Encore ${reste} · ${n} proposés · calcul du ${esc(d.calcul)}</span></div>
   <div class="films-actions" ${SF==="d"?"hidden":""}>${n?`<button class="btn prim" onclick="toutDemander(null,this)">Tout demander</button>`:""}<button class="btn ghost" onclick="rechargerF(this)" ${d.recharge?"disabled":""}>${d.recharge?"Recalcul en cours…":"🔄 Recharger"}</button><span>${d.recharge?"Nouvelles propositions en préparation (quelques minutes). ":""}${d.en_attente?`${d.en_attente} en file d'attente : ils partent quelques-uns à la fois, quand le serveur a de la place.`:"Les films demandés partent quelques-uns à la fois, quand le serveur a de la place."}</span></div>`;
@@ -1824,8 +1888,9 @@ majCompteur();
 let RG=null,OPT={};
 const CLE_DE={plex:"plex_token",jellyfin:"jellyfin_cle",lidarr:"lidarr_cle",prowlarr:"prowlarr_cle",radarr:"radarr_cle"};
 const VIDE={profil_qualite:"— teste la connexion pour choisir —",profil_meta:"— teste la connexion pour choisir —",racine:"— teste la connexion pour choisir —",
- profil_films:"— teste la connexion pour choisir —",profil_meta_tout:"Comme le profil des albums",jellyfin_utilisateur:"Tous les utilisateurs"};
-const FACULTATIF=new Set(["profil_meta_tout","jellyfin_utilisateur"]);
+ profil_films:"— teste la connexion pour choisir —",profil_meta_tout:"Comme le profil des albums",jellyfin_utilisateur:"Tous les utilisateurs",
+ films_dossier:"— teste la connexion pour choisir —",films_dossier_animation:"Le même dossier"};
+const FACULTATIF=new Set(["profil_meta_tout","jellyfin_utilisateur","films_dossier_animation"]);
 function majOnglets(){if(!RG)return;document.getElementById("tF").hidden=!RG.films;if(V==="F"&&!RG.films)vue("D")}
 async function initReglages(){try{RG=await (await fetch("api/reglages")).json();majOnglets();if(!RG.complet)vue("R")}catch(e){}}
 async function chargerReglages(){const z=document.getElementById("zR");
@@ -1840,7 +1905,8 @@ function optsDe(k,cur){const L=OPT.lidarr,Ra=OPT.radarr,J=OPT.jellyfin;let o=nul
  if(k==="racine"&&L)o=L.dossiers.map(x=>({v:x,t:x}));
  if(k==="profil_films"&&Ra)o=Ra.profils.map(x=>({v:x.id,t:x.nom}));
  if(k==="jellyfin_utilisateur"&&J)o=J.utilisateurs.map(x=>({v:x,t:x}));
- if(!o)o=cur?[{v:cur,t:(k==="racine"||k==="jellyfin_utilisateur")?cur:`n° ${cur} (enregistré)`}]:[];
+ if((k==="films_dossier"||k==="films_dossier_animation")&&Ra)o=(Ra.dossiers||[]).map(x=>({v:x,t:x}));
+ if(!o)o=cur?[{v:cur,t:/^(racine|jellyfin_utilisateur|films_dossier)/.test(k)?cur:`n° ${cur} (enregistré)`}]:[];
  return o}
 function optionsHTML(k,cur){cur=String(cur??"");const o=optsDe(k,cur);
  return (k in VIDE?`<option value="">${esc(VIDE[k])}</option>`:"")+o.map(x=>`<option value="${esc(x.v)}"${String(x.v)===cur?" selected":""}>${esc(x.t)}</option>`).join("")}
@@ -1859,8 +1925,14 @@ function lignesIx(){const sp=x=>String(x||"").split(",").map(t=>t.trim()).filter
  if(!noms.length)return `<small>Teste la connexion à Prowlarr pour voir la liste de tes indexeurs.</small>`;
  return noms.map(n=>{const v=dom[n]??(ex.includes(n)?"x":pr.includes(n)?"p":"");
   return `<div class="ix"><span>${esc(n)}</span><select data-ix="${esc(n)}"><option value="">Normal</option><option value="p"${v==="p"?" selected":""}>Préféré</option><option value="x"${v==="x"?" selected":""}>Ignoré</option></select></div>`}).join("")}
+function lignesBibs(){const sav=String(RG.valeurs.films_bibliotheques||"").split(",").map(t=>t.trim()).filter(Boolean),dom={};
+ document.querySelectorAll("#zR [data-bib]").forEach(e=>dom[e.dataset.bib]=e.checked);
+ const q=document.querySelector('#zR [data-k="serveur"]:checked'),srv=q?q.value:RG.valeurs.serveur,trouv=(OPT[srv]||{}).bibs_films||[];
+ const noms=[...new Set([...trouv,...sav,...Object.keys(dom)])];
+ if(!noms.length)return `<small>Teste la connexion au serveur multimédia (tout en haut) pour voir tes bibliothèques de films.</small>`;
+ return noms.map(n=>`<label class="ix"><span>${esc(n)}</span><input type="checkbox" data-bib="${esc(n)}"${(dom[n]??sav.includes(n))?" checked":""}></label>`).join("")}
 function basculerServeur(){const j=document.querySelector('#zR [data-k="serveur"]:checked').value==="jellyfin";
- document.getElementById("bPlex").hidden=j;document.getElementById("bJelly").hidden=!j}
+ document.getElementById("bPlex").hidden=j;document.getElementById("bJelly").hidden=!j;const b=document.getElementById("bibs");if(b)b.innerHTML=lignesBibs()}
 function rendreReglages(){const v=RG.valeurs,j=v.serveur==="jellyfin",P={"1month":"30 derniers jours","3month":"3 derniers mois","6month":"6 derniers mois","12month":"12 derniers mois"};
  let h=RG.complet?"":`<div class="reg-info"><b>Bienvenue !</b> Pour commencer, remplis au moins ton serveur multimédia, Lidarr et le contact MusicBrainz, puis appuie sur « Enregistrer ». Le bouton « Tester la connexion » vérifie chaque service et remplit les menus.<br><b>Il manque :</b> ${RG.manque.map(esc).join(", ")}</div>`;
  h+=bloc("Serveur multimédia","Découverte lit ce que tu écoutes pour te proposer des albums.",
@@ -1875,8 +1947,17 @@ function rendreReglages(){const v=RG.valeurs,j=v.serveur==="jellyfin",P={"1month
   inp("prowlarr_url","Adresse de Prowlarr","Ex. http://192.168.1.10:9696")+inp("prowlarr_cle","Clé API","Prowlarr → Settings → General → API Key")+btnTest("prowlarr")
   +`<div class="champ"><span>Indexeurs</span><div id="ixs">${lignesIx()}</div><small>« Préféré » : essayé en premier · « Ignoré » : jamais utilisé par la recherche de secours</small></div>`);
  h+=bloc("MusicBrainz","La base de données musicale MusicBrainz demande un moyen de contact à chaque programme qui l'interroge.",inp("mb_contact","Ton adresse e-mail (ou l'adresse d'une page web)","Envoyée uniquement à MusicBrainz, dans chaque requête","email"));
- h+=bloc("Films <em>facultatif</em>","Fait apparaître l'onglet Films. Les propositions sont calculées par les scripts du dossier films/.",
-  inp("radarr_url","Adresse de Radarr","Ex. http://192.168.1.10:7878")+inp("radarr_cle","Clé API","Radarr → Settings → General → API Key")+btnTest("radarr")+sel("profil_films","Profil de qualité des films"));
+ h+=bloc("Films <em>facultatif</em>","Fait apparaître l'onglet Films : des propositions pour faire grandir ta bibliothèque, recalculées chaque lundi, envoyées à Radarr quelques-unes à la fois.",
+  inp("radarr_url","Adresse de Radarr","Ex. http://192.168.1.10:7878")+inp("radarr_cle","Clé API","Radarr → Settings → General → API Key")+btnTest("radarr")
+  +sel("profil_films","Profil de qualité des films")+sel("films_dossier","Dossier des films")+sel("films_dossier_animation","Dossier des films d'animation")
+  +inp("films_objectif","Objectif (nombre de films)","Les propositions visent ce nombre de films dans la bibliothèque","number")
+  +`<div class="champ"><span>Bibliothèques comptées pour l'objectif</span><div id="bibs">${lignesBibs()}</div><small>Aucune cochée = toutes les bibliothèques de films</small></div>`
+  +`<details class="champ"><summary><b>File d'attente des téléchargements</b></summary>`
+  +inp("films_max_actifs","Téléchargements de films en même temps (maximum)","","number")+inp("films_max_passage","Recherches lancées par quart d'heure (maximum)","","number")
+  +inp("films_chemin_disque","Dossier dont surveiller l'espace libre (facultatif)","Chemin DANS le conteneur, par ex. /telechargements (à monter dans Docker)")
+  +inp("films_min_libre_go","Espace libre minimum (Go)","","number")
+  +inp("films_chemin_nas","Dossier qui doit répondre (facultatif)","Chemin DANS le conteneur, par ex. un dossier du NAS : en pause s'il ne répond pas")+`</details>`
+  +`<small class="reg-note">Tes listes personnelles (franchises suivies, rubriques à thème, films exclus…) : fichier films/listes.json dans le dossier de données, créé au premier calcul.</small>`);
  h+=bloc("Avancé","",`<label class="champ"><span>Écoutes prises en compte</span><select data-k="periode">${Object.entries(P).map(([k,t])=>`<option value="${k}"${v.periode===k?" selected":""}>${t}</option>`).join("")}</select></label>`
   +inp("affiches","Albums affichés chaque jour","","number")+inp("reserve","Albums gardés en réserve","","number")+inp("heure_recalcul_utc","Heure du calcul de nuit (UTC)","De 0 à 23","number"));
  h+=`<div class="reg-fin"><button class="btn prim" onclick="enregistrer(this)">Enregistrer</button><span id="msgR"></span></div>
@@ -1884,13 +1965,16 @@ function rendreReglages(){const v=RG.valeurs,j=v.serveur==="jellyfin",P={"1month
  document.getElementById("zR").innerHTML=h}
 function valeursForm(){const v={};document.querySelectorAll("#zR [data-k]").forEach(e=>{if(e.type==="radio"){if(e.checked)v[e.dataset.k]=e.value}else v[e.dataset.k]=e.value.trim()});
  const ex=[],pr=[];document.querySelectorAll("#zR [data-ix]").forEach(e=>{if(e.value==="x")ex.push(e.dataset.ix);if(e.value==="p")pr.push(e.dataset.ix)});
- v.indexeurs_exclus=ex.join(",");v.indexeurs_preferes=pr.join(",");return v}
+ v.indexeurs_exclus=ex.join(",");v.indexeurs_preferes=pr.join(",");
+ if(document.querySelector("#zR [data-bib]"))v.films_bibliotheques=[...document.querySelectorAll("#zR [data-bib]")].filter(e=>e.checked).map(e=>e.dataset.bib).join(",");
+ return v}
 async function tester(s,b){const v=valeursForm(),r=document.getElementById("res_"+s);b.disabled=true;r.className="";r.textContent="Test en cours…";
  try{const j=await (await fetch("api/reglages/tester",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({service:s,url:v[s+"_url"],cle:v[CLE_DE[s]]})})).json();
   r.className=j.ok?"rg-ok":"rg-ko";r.textContent=(j.ok?"✓ ":"✕ ")+j.message;
   if(j.ok){OPT[s]=j;
    if(s==="lidarr")["profil_qualite","profil_meta","profil_meta_tout","racine"].forEach(remplir);
-   if(s==="radarr")remplir("profil_films");if(s==="jellyfin")remplir("jellyfin_utilisateur");
+   if(s==="radarr")["profil_films","films_dossier","films_dossier_animation"].forEach(remplir);if(s==="jellyfin")remplir("jellyfin_utilisateur");
+   if((s==="plex"||s==="jellyfin")&&document.getElementById("bibs"))document.getElementById("bibs").innerHTML=lignesBibs();
    if(s==="prowlarr")document.getElementById("ixs").innerHTML=lignesIx()}}
  catch(e){r.className="rg-ko";r.textContent="✕ Connexion impossible"}b.disabled=false}
 async function enregistrer(b){b.disabled=true;const m=()=>document.getElementById("msgR");
@@ -1945,7 +2029,11 @@ class Gestion(BaseHTTPRequestHandler):
             if not films_actifs():
                 return self.envoyer(404, "Onglet Films non configuré (Radarr, dans les réglages)", "text/plain; charset=utf-8")
             if not os.path.exists(FILMS_FICHIER):
-                return self.envoyer(404, "Aucune proposition de films pour l'instant : elles sont calculées par les scripts du dossier films/", "text/plain; charset=utf-8")
+                if films.etat["en_cours"]:
+                    return self.envoyer(503, "Premier calcul des propositions en cours (cela peut prendre une heure la première fois) : "
+                                        + (films.etat["progression"] or "démarrage"), "text/plain; charset=utf-8")
+                return self.envoyer(404, "Aucune proposition pour l'instant" + (f" (erreur : {films.etat['erreur']})" if films.etat["erreur"] else "")
+                                    + ". Utilise « Recharger » ou attends le prochain calcul.", "text/plain; charset=utf-8")
             try:
                 return self.envoyer(200, json.dumps(films_propositions(), ensure_ascii=False))
             except Exception as e:
@@ -2008,8 +2096,9 @@ class Gestion(BaseHTTPRequestHandler):
             r = tester_service(str(corps.get("service", "")), corps.get("url"), str(corps.get("cle") or "").strip())
             return self.envoyer(200, json.dumps(r, ensure_ascii=False))
         if p == "/api/films/recharger":
-            with open(FILMS_RECHARGER, "w") as f:
-                f.write(time.strftime("%Y-%m-%d %H:%M:%S"))
+            if not films_actifs():
+                return self.envoyer(400, json.dumps({"ok": False, "message": "Onglet Films non configuré"}, ensure_ascii=False))
+            en_fond(films.recalculer, os.path.exists(FILMS_FICHIER))
             log("films : rechargement demandé")
             return self.envoyer(200, json.dumps({"ok": True, "message": "Recalcul demandé : nouvelles propositions dans quelques minutes"}, ensure_ascii=False))
         if p == "/api/films/tout":
