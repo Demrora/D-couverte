@@ -9,41 +9,25 @@ import urllib.error, urllib.parse, urllib.request
 from collections import defaultdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "2.7"
-LASTFM_KEY = os.environ.get("LASTFM_API_KEY", "")
-LASTFM_USER = os.environ.get("LASTFM_USER", "")
-# Depuis le 2026-12-01, l'API Last.fm exige un abonnement Pro (erreur 33) : écoutes lues dans PLEX, artistes similaires et
-# albums populaires pris chez DEEZER (API publique gratuite, sans clé). Version 2.4, 2026-12-09.
-PLEX_URL = os.environ.get("PLEX_URL", "http://plex:32400")
-PLEX_TOKEN = os.environ.get("PLEX_TOKEN", "")
-MB_CONTACT = os.environ.get("MB_CONTACT", "")
-LIDARR = os.environ.get("LIDARR_URL", "http://lidarr:8686").rstrip("/")
-LIDARR_KEY = os.environ.get("LIDARR_API_KEY", "")
-RADARR = os.environ.get("RADARR_URL", "http://radarr:7878").rstrip("/")
-RADARR_KEY = os.environ.get("RADARR_API_KEY", "")
+VERSION = "2.8"
+# Réglages modifiables dans la page « Réglages » (⚙) : voir REGLAGES et appliquer_reglages() plus bas.
+# Les valeurs ci-dessous ne sont que provisoires, avant la lecture de la base.
+SERVEUR, PLEX_URL, PLEX_TOKEN, JELLYFIN_URL, JELLYFIN_KEY, JELLYFIN_USER, MB_CONTACT = "plex", "", "", "", "", "", ""
+LIDARR = LIDARR_KEY = PROWLARR = PROWLARR_KEY = RADARR = RADARR_KEY = RACINE = ""
+PROFIL_QUALITE = PROFIL_META = PROFIL_META_TOUT = PROFIL_FILMS = 0
+QUALITE, PERIODE, JOURS_ECOUTES, RESERVE, AFFICHES, HEURE_RECALCUL_UTC = "sans_perte", "3month", 90, 180, 60, 2
+INDEXEURS_EXCLUS, INDEXEURS_PREFERES = [], []
 FILMS_FICHIER = "/data/films-propositions.json"          # propositions calculées par les scripts du dossier films/
 FILMS_RECHARGER = "/data/films-recharger.demande"       # bouton « Recharger » : l'hôte le voit (cron chaque minute) et recalcule
 FILMS_RECHARGE_EN_COURS = "/data/films-recharger.en-cours"
-PROFIL_FILMS = int(os.environ.get("PROFIL_FILMS", "4"))    # id du profil de qualité Radarr (ex. HD-1080p avec règle de langue)
-PROWLARR = os.environ.get("PROWLARR_URL", "http://prowlarr:9696").rstrip("/")     # même réseau Docker que Lidarr
-PROWLARR_KEY = os.environ.get("PROWLARR_API_KEY", "")
-PROFIL_QUALITE = int(os.environ.get("PROFIL_QUALITE", "6"))     # LOSSLESS2 : FLAC/ALAC (16/24 bits)
-PROFIL_META = int(os.environ.get("PROFIL_META", "1"))           # Standard : albums
-PROFIL_META_TOUT = int(os.environ.get("PROFIL_META_TOUT", "4"))  # Courses-tout : + EP, live, compilations… (pour un artiste précis)
-RACINE = os.environ.get("RACINE", "/music")                  # dossier racine de la musique, tel que Lidarr le voit
-MUSIQUE = os.environ.get("MUSIQUE_LOCALE", "/musique")          # la même bibliothèque, montée en lecture seule dans ce conteneur
+# Réglages d'installation (chemins vus DANS le conteneur) : variables d'environnement seulement
+MUSIQUE = os.environ.get("MUSIQUE_LOCALE", "/musique")          # bibliothèque musicale montée en lecture seule (facultatif)
 DB = os.environ.get("DB", "/data/decouverte.db")
-COURSES = os.environ.get("COURSES", "/courses/suivi-courses.csv")   # liste de courses (lecture seule)
+COURSES = os.environ.get("COURSES", "/courses/suivi-courses.csv")   # liste de courses externe (facultatif, lecture seule)
 PORT = int(os.environ.get("PORT", "8689"))
-HEURE_RECALCUL_UTC = int(os.environ.get("HEURE_RECALCUL_UTC", "2"))   # 2 h UTC = 4 h (été) / 3 h (hiver) à Bruxelles
-PERIODE = os.environ.get("PERIODE", "3month")                      # écoutes prises en compte (Last.fm)
 NB_TOP, NB_SIMILAIRES, ALBUMS_PAR_ARTISTE = 40, 15, 3
-RESERVE = int(os.environ.get("RESERVE", "180"))                     # albums candidats gardés
-AFFICHES = int(os.environ.get("AFFICHES", "60"))                    # albums affichés par jour
 ROTATION_J, PAUSE_J = 7, 21                                         # affiché 7 j sans réaction -> pause 21 j
-INDEXEURS_EXCLUS = [x.strip() for x in os.environ.get("INDEXEURS_EXCLUS", "").split(",") if x.strip()]    # indexeurs Prowlarr à ignorer
-INDEXEURS_PREFERES = [x.strip() for x in os.environ.get("INDEXEURS_PREFERES", "").split(",") if x.strip()]  # indexeurs Prowlarr à privilégier
-UA = f"Decouverte/{VERSION} ( {MB_CONTACT} )"
+UA = f"Decouverte/{VERSION}"
 
 verrou_db = threading.Lock()
 verrou_mb = threading.Lock()
@@ -71,6 +55,7 @@ def init_db():
         CREATE TABLE IF NOT EXISTS refus (mbid TEXT PRIMARY KEY, artiste TEXT, album TEXT, ts REAL);
         CREATE TABLE IF NOT EXISTS vues (mbid TEXT PRIMARY KEY, premiere REAL, derniere REAL, pause_jusqua REAL);
         CREATE TABLE IF NOT EXISTS selection (jour TEXT PRIMARY KEY, json TEXT);
+        CREATE TABLE IF NOT EXISTS reglages (cle TEXT PRIMARY KEY, valeur TEXT);
         CREATE TABLE IF NOT EXISTS demandes (mbid TEXT PRIMARY KEY, artiste TEXT, album TEXT, artiste_mbid TEXT,
             lidarr_artiste_id INTEGER, lidarr_album_id INTEGER, statut TEXT, detail TEXT, ts REAL, maj REAL);
         """)
@@ -109,26 +94,220 @@ def http_json(url, headers=None, methode="GET", donnees=None, timeout=60):
     return json.loads(b) if b else None
 
 
-def lastfm(methode, ttl=86400, **params):
-    q = {"method": methode, "api_key": LASTFM_KEY, "format": "json", **params}
-    url = "https://ws.audioscrobbler.com/2.0/?" + urllib.parse.urlencode(q)
-    cle = "lfm:" + url.replace(LASTFM_KEY, "")
-    v = cache_get(cle, ttl)
-    if v is not None:
-        return v
-    for essai in range(3):
-        try:
-            v = http_json(url); break
-        except Exception as e:
-            if essai == 2: raise
-            time.sleep(3 * (essai + 1))
-    if isinstance(v, dict) and v.get("error"):
-        raise RuntimeError(f"Last.fm {methode} : {v.get('message')}")
-    cache_set(cle, v)
-    return v
+# ------------------------------------------------------------------ réglages (page ⚙)
+# Ordre de priorité : valeur enregistrée dans la page > variable d'environnement > valeur par défaut.
+REGLAGES = {   # clé : (variable d'environnement, défaut, secret)
+    "serveur": ("SERVEUR", "plex", False),                     # plex | jellyfin
+    "plex_url": ("PLEX_URL", "http://plex:32400", False),
+    "plex_token": ("PLEX_TOKEN", "", True),
+    "jellyfin_url": ("JELLYFIN_URL", "http://jellyfin:8096", False),
+    "jellyfin_cle": ("JELLYFIN_API_KEY", "", True),
+    "jellyfin_utilisateur": ("JELLYFIN_USER", "", False),     # vide = écoutes de tous les utilisateurs
+    "mb_contact": ("MB_CONTACT", "", False),
+    "lidarr_url": ("LIDARR_URL", "http://lidarr:8686", False),
+    "lidarr_cle": ("LIDARR_API_KEY", "", True),
+    "profil_qualite": ("PROFIL_QUALITE", "", False),
+    "profil_meta": ("PROFIL_META", "", False),
+    "profil_meta_tout": ("PROFIL_META_TOUT", "", False),
+    "racine": ("RACINE", "", False),
+    "qualite": ("QUALITE", "sans_perte", False),               # sans_perte | toutes
+    "prowlarr_url": ("PROWLARR_URL", "http://prowlarr:9696", False),
+    "prowlarr_cle": ("PROWLARR_API_KEY", "", True),
+    "indexeurs_exclus": ("INDEXEURS_EXCLUS", "", False),
+    "indexeurs_preferes": ("INDEXEURS_PREFERES", "", False),
+    "radarr_url": ("RADARR_URL", "http://radarr:7878", False),
+    "radarr_cle": ("RADARR_API_KEY", "", True),
+    "profil_films": ("PROFIL_FILMS", "", False),
+    "periode": ("PERIODE", "3month", False),
+    "reserve": ("RESERVE", "180", False),
+    "affiches": ("AFFICHES", "60", False),
+    "heure_recalcul_utc": ("HEURE_RECALCUL_UTC", "2", False),
+}
+# clé secrète -> réglage d'adresse : une clé n'est jamais renvoyée vers une NOUVELLE adresse sans être ressaisie
+CLE_URL = {"plex_token": "plex_url", "jellyfin_cle": "jellyfin_url", "lidarr_cle": "lidarr_url",
+           "prowlarr_cle": "prowlarr_url", "radarr_cle": "radarr_url"}
+PERIODES = {"1month": 30, "3month": 90, "6month": 180, "12month": 365}
+REG = {}
 
 
-JOURS_ECOUTES = {"7day": 7, "1month": 30, "3month": 90, "6month": 180, "12month": 365}.get(os.environ.get("PERIODE", "3month"), 90)
+def _entier(v, defaut=0):
+    v = str(v or "").strip()
+    return int(v) if v.isdigit() else defaut
+
+
+def _liste(v):
+    return [x.strip() for x in str(v or "").split(",") if x.strip()]
+
+
+def lire_reglages():
+    with verrou_db, db() as c:
+        en_base = {r["cle"]: r["valeur"] for r in c.execute("SELECT cle, valeur FROM reglages")}
+    return {k: en_base[k] if k in en_base else os.environ.get(env, defaut) for k, (env, defaut, _) in REGLAGES.items()}
+
+
+def appliquer_reglages(v=None):
+    global SERVEUR, PLEX_URL, PLEX_TOKEN, JELLYFIN_URL, JELLYFIN_KEY, JELLYFIN_USER, MB_CONTACT, UA
+    global LIDARR, LIDARR_KEY, PROWLARR, PROWLARR_KEY, RADARR, RADARR_KEY, RACINE
+    global PROFIL_QUALITE, PROFIL_META, PROFIL_META_TOUT, PROFIL_FILMS, QUALITE, PERIODE, JOURS_ECOUTES
+    global RESERVE, AFFICHES, HEURE_RECALCUL_UTC, INDEXEURS_EXCLUS, INDEXEURS_PREFERES
+    v = v or lire_reglages()
+    REG.clear(); REG.update(v)
+    url = lambda k: str(v[k] or "").strip().rstrip("/")
+    SERVEUR = "jellyfin" if v["serveur"] == "jellyfin" else "plex"
+    PLEX_URL, PLEX_TOKEN = url("plex_url"), v["plex_token"]
+    JELLYFIN_URL, JELLYFIN_KEY, JELLYFIN_USER = url("jellyfin_url"), v["jellyfin_cle"], str(v["jellyfin_utilisateur"] or "").strip()
+    MB_CONTACT = str(v["mb_contact"] or "").strip()
+    UA = f"Decouverte/{VERSION} ( {MB_CONTACT} )"
+    LIDARR, LIDARR_KEY = url("lidarr_url"), v["lidarr_cle"]
+    PROWLARR, PROWLARR_KEY = url("prowlarr_url"), v["prowlarr_cle"]
+    RADARR, RADARR_KEY = url("radarr_url"), v["radarr_cle"]
+    RACINE = str(v["racine"] or "").strip()
+    PROFIL_QUALITE, PROFIL_META = _entier(v["profil_qualite"]), _entier(v["profil_meta"])
+    PROFIL_META_TOUT = _entier(v["profil_meta_tout"]) or PROFIL_META        # facultatif : EP, live, compilations…
+    PROFIL_FILMS = _entier(v["profil_films"])
+    QUALITE = "toutes" if v["qualite"] == "toutes" else "sans_perte"
+    PERIODE = v["periode"] if v["periode"] in PERIODES else "3month"
+    JOURS_ECOUTES = PERIODES[PERIODE]
+    RESERVE, AFFICHES = _entier(v["reserve"], 180) or 180, _entier(v["affiches"], 60) or 60
+    HEURE_RECALCUL_UTC = min(_entier(v["heure_recalcul_utc"], 2), 23)
+    INDEXEURS_EXCLUS, INDEXEURS_PREFERES = _liste(v["indexeurs_exclus"]), _liste(v["indexeurs_preferes"])
+
+
+def manquants():
+    """Ce qu'il faut encore régler avant de pouvoir calculer et demander des albums."""
+    m = []
+    if SERVEUR == "jellyfin":
+        if not (JELLYFIN_URL and JELLYFIN_KEY):
+            m.append("Jellyfin")
+    elif not (PLEX_URL and PLEX_TOKEN):
+        m.append("Plex")
+    if not MB_CONTACT:
+        m.append("contact MusicBrainz")
+    if not (LIDARR and LIDARR_KEY):
+        m.append("Lidarr")
+    elif not (PROFIL_QUALITE and PROFIL_META and RACINE):
+        m.append("profils et dossier Lidarr")
+    return m
+
+
+def films_actifs():
+    return bool(RADARR and RADARR_KEY and PROFIL_FILMS)
+
+
+def nom_serveur():
+    return "Jellyfin" if SERVEUR == "jellyfin" else "Plex"
+
+
+def etat_reglages():
+    valeurs = {k: ("" if REGLAGES[k][2] else REG.get(k, "")) for k in REGLAGES}
+    definis = {k: bool(REG.get(k)) for k in REGLAGES if REGLAGES[k][2]}
+    m = manquants()
+    return {"valeurs": valeurs, "definis": definis, "manque": m, "complet": not m, "films": films_actifs(), "version": VERSION}
+
+
+def enregistrer_reglages(nouveaux, effacer=()):
+    """Enregistre les réglages envoyés par la page. Une clé secrète vide = inchangée. Renvoie un message d'erreur ou None."""
+    actuel = lire_reglages()
+    a_ecrire = {}
+    for k, val in nouveaux.items():
+        if k not in REGLAGES:
+            continue
+        val = str(val if val is not None else "").strip()[:500]
+        if REGLAGES[k][2] and not val:
+            continue                                    # clé secrète laissée vide : on garde l'ancienne
+        a_ecrire[k] = val
+    for k in effacer:
+        if k in REGLAGES and REGLAGES[k][2]:
+            a_ecrire[k] = ""
+    for k_cle, k_url in CLE_URL.items():               # adresse changée : la clé doit être ressaisie
+        nouvelle_url = a_ecrire.get(k_url, actuel[k_url]).rstrip("/")
+        if nouvelle_url != str(actuel[k_url] or "").rstrip("/") and actuel[k_cle] and k_cle not in a_ecrire:
+            return f"Tu as changé l'adresse de {k_url.split('_')[0].capitalize()} : saisis aussi sa clé de nouveau."
+    if a_ecrire.get("serveur", "plex") not in ("plex", "jellyfin") or a_ecrire.get("qualite", "toutes") not in ("sans_perte", "toutes"):
+        return "valeur invalide"
+    with verrou_db, db() as c:
+        c.executemany("INSERT OR REPLACE INTO reglages VALUES (?, ?)", a_ecrire.items())
+    appliquer_reglages()
+    return None
+
+
+def tester_service(service, url, cle):
+    """Teste la connexion à un service avec les valeurs saisies (clé vide = clé enregistrée, seulement si l'adresse
+    n'a pas changé) et renvoie les choix utiles à la page (profils, dossiers, indexeurs, utilisateurs)."""
+    k_url = {"plex": "plex_url", "jellyfin": "jellyfin_url", "lidarr": "lidarr_url", "prowlarr": "prowlarr_url", "radarr": "radarr_url"}.get(service)
+    if not k_url:
+        return {"ok": False, "message": "service inconnu"}
+    k_cle = next(k for k, u in CLE_URL.items() if u == k_url)
+    url = str(url or "").strip().rstrip("/")
+    if not re.match(r"https?://[^\s/]+", url):
+        return {"ok": False, "message": "Adresse invalide : elle doit commencer par http:// ou https://"}
+    if not cle:
+        if url != str(REG.get(k_url) or "").rstrip("/"):
+            return {"ok": False, "message": "Saisis la clé pour cette nouvelle adresse."}
+        cle = REG.get(k_cle, "")
+    if not cle:
+        return {"ok": False, "message": "Clé manquante."}
+    try:
+        if service == "plex":
+            d = http_json(f"{url}/library/sections", {"X-Plex-Token": cle}, timeout=15) or {}
+            secs = [x.get("title") for x in (d.get("MediaContainer") or {}).get("Directory", []) if x.get("type") == "artist"]
+            return {"ok": True, "message": "Plex répond" + (f" · musique : {', '.join(secs)}" if secs else " · aucune bibliothèque de musique trouvée")}
+        if service == "jellyfin":
+            h = {"Authorization": f'MediaBrowser Token="{cle}"', "X-Emby-Token": cle}
+            info = http_json(f"{url}/System/Info", h, timeout=15) or {}
+            users = [u.get("Name") for u in (http_json(f"{url}/Users", h, timeout=15) or [])]
+            return {"ok": True, "message": f"{info.get('ProductName') or 'Jellyfin'} {info.get('Version', '')} répond", "utilisateurs": users}
+        if service == "lidarr":
+            h = {"X-Api-Key": cle}
+            st = http_json(f"{url}/api/v1/system/status", h, timeout=15) or {}
+            return {"ok": True, "message": f"Lidarr {st.get('version', '')} répond",
+                    "profils": [{"id": x["id"], "nom": x["name"]} for x in http_json(f"{url}/api/v1/qualityprofile", h, timeout=15) or []],
+                    "metas": [{"id": x["id"], "nom": x["name"]} for x in http_json(f"{url}/api/v1/metadataprofile", h, timeout=15) or []],
+                    "dossiers": [x["path"] for x in http_json(f"{url}/api/v1/rootfolder", h, timeout=15) or []]}
+        if service == "prowlarr":
+            ix = sorted(x["name"] for x in http_json(f"{url}/api/v1/indexer", {"X-Api-Key": cle}, timeout=15) or [] if x.get("enable", True))
+            return {"ok": True, "message": f"Prowlarr répond · {len(ix)} indexeur(s) actif(s)", "indexeurs": ix}
+        if service == "radarr":
+            h = {"X-Api-Key": cle}
+            st = http_json(f"{url}/api/v3/system/status", h, timeout=15) or {}
+            return {"ok": True, "message": f"Radarr {st.get('version', '')} répond",
+                    "profils": [{"id": x["id"], "nom": x["name"]} for x in http_json(f"{url}/api/v3/qualityprofile", h, timeout=15) or []]}
+    except urllib.error.HTTPError as e:
+        return {"ok": False, "message": "Clé refusée" if e.code in (401, 403) else f"Le service répond avec l'erreur {e.code}"}
+    except Exception as e:
+        return {"ok": False, "message": f"Pas de réponse à cette adresse ({type(e).__name__})"}
+
+
+def top_artistes(n):
+    return jellyfin_top_artistes(n) if SERVEUR == "jellyfin" else plex_top_artistes(n)
+
+
+def jellyfin_top_artistes(n):
+    """Artistes les plus écoutés dans Jellyfin (ou Emby) sur la période : morceaux lus depuis la date de début, pondérés
+    par leur nombre de lectures. Jellyfin ne garde que la DERNIÈRE date de lecture de chaque morceau : c'est une approximation."""
+    from collections import Counter
+    h = {"Authorization": f'MediaBrowser Token="{JELLYFIN_KEY}"', "X-Emby-Token": JELLYFIN_KEY}
+    depuis = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(time.time() - JOURS_ECOUTES * 86400))
+    users = http_json(f"{JELLYFIN_URL}/Users", h, timeout=60) or []
+    if JELLYFIN_USER:
+        users = [u for u in users if u.get("Name", "").casefold() == JELLYFIN_USER.casefold()]
+    c = Counter()
+    for u in users:
+        for page in range(40):                          # 40 x 500 morceaux au plus par utilisateur
+            d = http_json(f"{JELLYFIN_URL}/Items?userId={u['Id']}&IncludeItemTypes=Audio&Recursive=true&Filters=IsPlayed"
+                          f"&SortBy=DatePlayed&SortOrder=Descending&EnableUserData=true&EnableImages=false"
+                          f"&StartIndex={page * 500}&Limit=500", h, timeout=180) or {}
+            items, fini = d.get("Items", []), False
+            for x in items:
+                ud = x.get("UserData") or {}
+                if str(ud.get("LastPlayedDate") or "")[:19] < depuis:
+                    fini = True; break
+                nom = (x.get("AlbumArtist") or (x.get("Artists") or [""])[0] or "").strip()
+                if nom and cle(nom) not in ("variousartists", "various", "va", "artistesdivers"):
+                    c[nom] += min(int(ud.get("PlayCount") or 1), 20)
+            if fini or len(items) < 500:
+                break
+    return [nom for nom, _ in c.most_common(n)]
 
 
 def plex_top_artistes(n):
@@ -440,7 +619,7 @@ def plat(s):
     return re.sub(r"[^a-z0-9]", "", simplifier(s).casefold())
 
 
-TECH_SECOURS = {"flac", "alac", "lossless", "bit", "bits", "khz", "hz", "web", "webrip", "cd", "cdrip", "eac", "hi", "res", "hires", "deluxe",
+TECH_SECOURS = {"mp3", "aac", "kbps", "320", "v0", "vbr", "cbr", "flac", "alac", "lossless", "bit", "bits", "khz", "hz", "web", "webrip", "cd", "cdrip", "eac", "hi", "res", "hires", "deluxe",
                 "edition", "remaster", "remastered", "bonus", "track", "tracks", "version", "expanded", "explicit", "album", "vinyl", "rip",
                 "the", "and", "et", "de", "le", "la", "les", "feat", "ft", "ost", "original", "soundtrack", "mp4", "24bits", "16bits", "notag"}
 
@@ -458,12 +637,13 @@ def nom_pour_lidarr(r, artiste, album):
     """Lidarr ne sait pas lire « Artiste.Album.2023.FLAC… » : on présente « Artiste - Album (2023) [FLAC 24bit] ». Le lien ne change pas."""
     t = r["title"]
     annee = re.search(r"(?<!\d)(19|20)\d\d(?!\d)", t)
-    qualite = " ".join(dict.fromkeys(m.upper() if m.lower() in ("flac", "alac") else m for m in re.findall(r"(?i)flac|alac|24.?bit|16.?bit", t)))
-    return f"{simplifier(artiste) or artiste} - {simplifier(album) or album}" + (f" ({annee.group(0)})" if annee else "") + f" [{qualite or 'FLAC'}]"
+    qualite = " ".join(dict.fromkeys(m.upper() if m.lower() in ("flac", "alac") else m for m in re.findall(r"(?i)flac|alac|24.?bit|16.?bit|mp3|aac|320|v0", t)))
+    qualite = qualite or ("FLAC" if QUALITE == "sans_perte" else "")
+    return f"{simplifier(artiste) or artiste} - {simplifier(album) or album}" + (f" ({annee.group(0)})" if annee else "") + (f" [{qualite}]" if qualite else "")
 
 
-def versions_lossless(artiste, album, prowlarr_url, prowlarr_cle, journal, requetes_max=2):
-    """Versions lossless de l'album chez les indexeurs (Prowlarr), meilleures d'abord (indexeurs préférés, puis sources). Indexeurs exclus ignorés."""
+def versions_lossless(artiste, album, prowlarr_url, prowlarr_cle, journal, requetes_max=2, sans_perte=None):
+    """Versions de l'album (sans perte seulement si le réglage « qualité » le demande) chez les indexeurs (Prowlarr), meilleures d'abord (indexeurs préférés, puis sources). Indexeurs exclus ignorés."""
     vus, resultats = set(), []
     sa, sal = simplifier(artiste) or artiste, simplifier(album) or album
     for q in (f"{sa} {sal}".strip(), sal if len(plat(album)) >= 8 else None)[:requetes_max]:
@@ -482,11 +662,13 @@ def versions_lossless(artiste, album, prowlarr_url, prowlarr_cle, journal, reque
     # artiste principal (avant « & », « feat. », « , »…) : son nom doit TOUJOURS figurer dans la version (faille « Black Sheep » du 2026-10-29)
     _princ = re.split(r"\s*(?:&|,|\bfeat\.?|\bft\.?|\band\b|\bet\b|\bx\b|\bwith\b)\s*", artiste, flags=re.I)[0] or artiste
     pa_princ = (plat(_princ) or re.sub(r"\W", "", _princ.casefold()))[:12] or pa[:12]
+    if sans_perte is None:
+        sans_perte = QUALITE == "sans_perte"
     def bon(r):
         t, tp = r.get("title", ""), plat_titre(r.get("title", ""))
-        return (pal in tp and pa_princ in tp and re.search(r"flac|alac|lossless|24.?bit", t, re.I)
-                and not re.search(r"\bmp3\b|320\s?kbps|\baac\b", t, re.I) and int(r.get("seeders") or 0) >= 1
-                and int(r.get("size") or 0) > 40 * 1024 * 1024 and not suite_suspecte(album, t) and (r.get("downloadUrl") or r.get("magnetUrl"))
+        qualite_ok = (re.search(r"flac|alac|lossless|24.?bit", t, re.I) and not re.search(r"\bmp3\b|320\s?kbps|\baac\b", t, re.I)) if sans_perte else True
+        return (pal in tp and pa_princ in tp and qualite_ok and int(r.get("seeders") or 0) >= 1
+                and int(r.get("size") or 0) > (40 if sans_perte else 20) * 1024 * 1024 and not suite_suspecte(album, t) and (r.get("downloadUrl") or r.get("magnetUrl"))
                 and not reste_mots(t, artiste, album))                    # rien d'autre que artiste/album/année/technique
     candidats = [r for r in resultats if bon(r) and not str(r.get("indexer", "")).startswith(tuple(INDEXEURS_EXCLUS) or ("\0",))]
     return sorted(candidats, key=lambda r: (str(r.get("indexer", "")).startswith(tuple(INDEXEURS_PREFERES) or ("\0",)), int(r.get("seeders") or 0)), reverse=True)
@@ -565,7 +747,7 @@ def dispo_flac(artiste, album):
     v = cache_get(k, 14 * 86400)
     if v is not None and (v.get("ok") or time.time() - v.get("t", 0) < 7 * 86400):
         return v.get("ok")
-    if not PROWLARR_KEY:
+    if QUALITE != "sans_perte" or not PROWLARR_KEY:
         return True
     try:
         ok = bool(versions_lossless(artiste, album, PROWLARR, PROWLARR_KEY, lambda *a: None, requetes_max=1))
@@ -630,7 +812,7 @@ NOUVEAUTES_MAX, NOUVEAUTES_JOURS = 30, 365
 
 
 def nouveautes(mes, albums_mbid, noms, refus, demandes, vus):
-    """Albums studio sortis depuis moins d'un an par les artistes que l'utilisateur écoute (Plex), disponibles en FLAC."""
+    """Albums studio sortis depuis moins d'un an par les artistes que l'utilisateur écoute (Plex ou Jellyfin), disponibles en FLAC si demandé."""
     auj = datetime.date.today().isoformat()
     limite = (datetime.date.today() - datetime.timedelta(days=NOUVEAUTES_JOURS)).isoformat()
     cartes = []
@@ -656,7 +838,7 @@ def nouveautes(mes, albums_mbid, noms, refus, demandes, vus):
             if not dispo_flac(rg["artiste"], rg["titre"]):
                 continue
             vus.add(rg["mbid"])
-            cartes.append({**rg, "score": 10.0, "parce_que": [a], "nouveaute": True, "flac": True, "demande": rg["mbid"] in demandes, "fans": x.get("fans")})
+            cartes.append({**rg, "score": 10.0, "parce_que": [a], "nouveaute": True, "flac": QUALITE == "sans_perte", "demande": rg["mbid"] in demandes, "fans": x.get("fans")})
     return cartes
 
 
@@ -664,11 +846,14 @@ def nouveautes(mes, albums_mbid, noms, refus, demandes, vus):
 def calculer():
     if etat["en_cours"]:
         return
-    etat.update(en_cours=True, erreur="", progression="lecture de vos écoutes Plex")
+    if manquants():
+        etat["erreur"] = "réglages incomplets : " + ", ".join(manquants())
+        return
+    etat.update(en_cours=True, erreur="", progression=f"lecture de vos écoutes {nom_serveur()}")
     try:
-        mes = plex_top_artistes(NB_TOP)
+        mes = top_artistes(NB_TOP)
         if not mes:
-            raise RuntimeError("aucune écoute trouvée dans Plex sur la période")
+            raise RuntimeError(f"aucune écoute trouvée dans {nom_serveur()} sur la période")
         mes_cles = {cle(n) for n in mes}
         score, parce_que, ids = defaultdict(float), defaultdict(list), {}
         for i, a in enumerate(mes, 1):
@@ -717,7 +902,7 @@ def calculer():
                     continue
                 pris += 1
                 cartes.append({**rg, "score": round(score[nom], 3), "parce_que": parce_que[nom][:4],
-                               "demande": rg["mbid"] in demandes, "flac": True, "fans": FANS.get((ids[nom], cle(titre)))})
+                               "demande": rg["mbid"] in demandes, "flac": QUALITE == "sans_perte", "fans": FANS.get((ids[nom], cle(titre)))})
         etat["progression"] = "notes MusicBrainz des albums"
         rechauffer_notes(cartes)
         with verrou_db, db() as c:
@@ -1126,6 +1311,8 @@ def retirer(mbid, arreter):
 def boucle():
     dernier_jour = None
     while True:
+        if manquants():                       # pas encore réglé : on attend la page « Réglages »
+            time.sleep(60); continue
         try:
             suivre()
         except Exception as e:
@@ -1376,6 +1563,26 @@ body[data-v=F] .fiche{background:#1f1f1f}
 .top .fm .af{border-radius:8px;overflow:hidden}
 .fiche-f{display:flex;gap:16px}.fiche-f img{width:120px;aspect-ratio:2/3;border-radius:8px;object-fit:cover;flex:none;background:var(--surface2)}
 .genres{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}.genres span{border:1px solid #ffffff40;border-radius:999px;padding:3px 10px;font-size:12px}
+
+/* ---------- réglages ---------- */
+.barre button[hidden]{display:none}
+#zR{max-width:640px;margin:0 auto;padding:0 16px 40px}
+.reg{background:var(--surface);border:1px solid var(--ligne);border-radius:18px;padding:16px;margin:0 0 14px}
+.reg h2{margin:0 0 4px;font-size:18px}.reg h2 em{font-style:normal;font-size:12px;font-weight:600;color:var(--doux);margin-left:6px}
+.reg>p{margin:0 0 6px;color:var(--doux);font-size:14px}
+.champ{display:block;margin:12px 0 0}.champ>span{display:block;font-size:13px;font-weight:600;margin-bottom:5px}
+.champ input,.champ select{width:100%;box-sizing:border-box;font:inherit;font-size:16px;padding:10px 12px;border-radius:12px;border:1px solid var(--ligne);background:var(--fond);color:var(--texte)}
+.champ small,.opt small{display:block;color:var(--doux);font-size:12px;margin-top:4px;font-weight:400}
+.choix{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.choix.col{flex-direction:column}
+.opt{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--ligne);border-radius:12px;cursor:pointer;flex:1;min-width:140px}
+.opt input{margin-top:3px;accent-color:var(--accent)}
+.reg-test{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px}
+.reg-test span,#msgR{font-size:13px;font-weight:600}.rg-ok{color:#2fb171}.rg-ko{color:#e5484d}
+.ix{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--ligne)}
+.ix select{font:inherit;font-size:14px;padding:6px 10px;border-radius:10px;border:1px solid var(--ligne);background:var(--fond);color:var(--texte)}
+.reg-info{background:color-mix(in srgb,var(--accent) 16%,transparent);border-radius:14px;padding:12px 14px;margin:0 0 14px;font-size:14px;line-height:1.45}
+.reg-fin{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:6px 0 8px}
+.reg-note{color:var(--doux);font-size:12px;line-height:1.45}
 </style></head><body data-v="D">
 <div id="vueD">
 <section class="hero"><div class="hero-h"><div class="logo"><i></i></div>
@@ -1401,13 +1608,19 @@ body[data-v=F] .fiche{background:#1f1f1f}
 <div class="films-tete" id="teteF"></div>
 <div id="zF"><div class="prog" style="padding:0 16px"><span class="spin"></span>Chargement des propositions…</div></div>
 </div>
+<div id="vueR" hidden>
+<section class="hero"><div class="hero-h"><div class="logo"><i></i></div>
+<div><h1>Réglages</h1><div class="sous">Connexion à ton serveur multimédia et à tes outils de téléchargement</div></div><div class="esp"></div></div></section>
+<div id="zR"><div class="prog" style="padding:0 16px"><span class="spin"></span>Chargement…</div></div>
+</div>
 <nav class="barre"><button id="tD" class="on" onclick="vue('D')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg>Découverte</button>
 <button id="tS" onclick="vue('S')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 21s-7.5-4.6-9.3-9.2C1.5 8.6 3.6 5 7.2 5c2 0 3.6 1.1 4.8 2.7C13.2 6.1 14.8 5 16.8 5c3.6 0 5.7 3.6 4.5 6.8C19.5 16.4 12 21 12 21z"/></svg>Liste de souhaits</button>
-<button id="tF" onclick="vue('F')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 9h4M3 15h4M17 9h4M17 15h4"/></svg>Films</button></nav>
+<button id="tF" onclick="vue('F')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 9h4M3 15h4M17 9h4M17 15h4"/></svg>Films</button>
+<button id="tR" onclick="vue('R')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Réglages</button></nav>
 <div class="voile" id="voile" onclick="if(event.target===this)fermer()"><div class="fiche" id="fiche"></div></div>
 <div class="toast" id="toast"></div>
 <script>
-const LIB={"en préparation":"Envoi à Lidarr…","demandé":"Demandé · recherche en cours","en téléchargement":"Téléchargement","disponible":"✓ Disponible","introuvable":"Introuvable en lossless","erreur":"Erreur","mauvais album":"Mauvais album (autre tome)"};
+const LIB={"en préparation":"Envoi à Lidarr…","demandé":"Demandé · recherche en cours","en téléchargement":"Téléchargement","disponible":"✓ Disponible","introuvable":"Introuvable","erreur":"Erreur","mauvais album":"Mauvais album (autre tome)"};
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 let D={cartes:[],demandes:[]},O="s";
 function teinte(s){let h=0;for(const c of s)h=(h*31+c.charCodeAt(0))%360;return h}
@@ -1468,14 +1681,14 @@ charger();setInterval(charger,15000);
 
 /* ---------- barre d'onglets du bas ---------- */
 let V="D";
-function vue(v){V=v;document.body.dataset.v=v;for(const k of ["D","S","F"]){document.getElementById("vue"+k).hidden=v!==k;document.getElementById("t"+k).classList.toggle("on",v===k)}
- window.scrollTo(0,0);if(v==="S"&&SO==="l")chargerListe();if(v==="F")chargerFilms();}
+function vue(v){V=v;document.body.dataset.v=v;for(const k of ["D","S","F","R"]){document.getElementById("vue"+k).hidden=v!==k;document.getElementById("t"+k).classList.toggle("on",v===k)}
+ window.scrollTo(0,0);if(v==="S"&&SO==="l")chargerListe();if(v==="F")chargerFilms();if(v==="R")chargerReglages();}
 
 /* ---------- films ---------- */
 let FILMS=null,SF="p";
-const ORDRE_D=[["en téléchargement","En téléchargement"],["demandé","Recherche lancée"],["attente","En file d'attente"],["disponible","Arrivés dans Plex"]];
+const ORDRE_D=[["en téléchargement","En téléchargement"],["demandé","Recherche lancée"],["attente","En file d'attente"],["disponible","Arrivés dans la bibliothèque"]];
 function sousF(o){SF=o;rendreFilms();window.scrollTo(0,0)}
-const LIB_F={"attente":"En file d'attente","demandé":"Recherche lancée","en téléchargement":"En téléchargement","disponible":"Dans Plex"};
+const LIB_F={"attente":"En file d'attente","demandé":"Recherche lancée","en téléchargement":"En téléchargement","disponible":"Dans la bibliothèque"};
 function duree(m){return m?`${Math.floor(m/60)} h ${String(m%60).padStart(2,"0")}`:""}
 async function chargerFilms(silencieux){const z=document.getElementById("zF");
  try{const r=await fetch("api/films");if(!r.ok)throw new Error(await r.text());FILMS=await r.json();rendreFilms();suivreRecharge()}
@@ -1606,6 +1819,89 @@ async function retirerS(m,arreter){const r=await fetch("api/souhaits/retirer",{m
  toast(await r.text());fermer();chargerListe()}
 setInterval(()=>{if(V!=="S")return;if(SO==="l")chargerListe();else if(etape==="disco"&&ART&&ART.albums.some(a=>["en préparation","demandé","en téléchargement"].includes(a.statut)))ouvrirArtiste(ART.mbid,true)},15000);
 majCompteur();
+
+/* ---------- réglages ---------- */
+let RG=null,OPT={};
+const CLE_DE={plex:"plex_token",jellyfin:"jellyfin_cle",lidarr:"lidarr_cle",prowlarr:"prowlarr_cle",radarr:"radarr_cle"};
+const VIDE={profil_qualite:"— teste la connexion pour choisir —",profil_meta:"— teste la connexion pour choisir —",racine:"— teste la connexion pour choisir —",
+ profil_films:"— teste la connexion pour choisir —",profil_meta_tout:"Comme le profil des albums",jellyfin_utilisateur:"Tous les utilisateurs"};
+const FACULTATIF=new Set(["profil_meta_tout","jellyfin_utilisateur"]);
+function majOnglets(){if(!RG)return;document.getElementById("tF").hidden=!RG.films;if(V==="F"&&!RG.films)vue("D")}
+async function initReglages(){try{RG=await (await fetch("api/reglages")).json();majOnglets();if(!RG.complet)vue("R")}catch(e){}}
+async function chargerReglages(){const z=document.getElementById("zR");
+ try{RG=await (await fetch("api/reglages")).json();majOnglets();rendreReglages()}
+ catch(e){z.innerHTML=`<div class="vide">Connexion impossible<br><br><button class="btn ghost" onclick="chargerReglages()">Réessayer</button></div>`}}
+function inp(k,lib,aide,type){const sec=k in RG.definis,v=sec?"":(RG.valeurs[k]??"");
+ const ph=sec?(RG.definis[k]?"•••••• enregistrée":"à saisir"):"";
+ return `<label class="champ"><span>${lib}</span><input data-k="${k}" type="${sec?"password":(type||"text")}" value="${esc(v)}" placeholder="${esc(ph)}" autocomplete="off" autocapitalize="off" spellcheck="false">${aide?`<small>${aide}</small>`:""}</label>`}
+function optsDe(k,cur){const L=OPT.lidarr,Ra=OPT.radarr,J=OPT.jellyfin;let o=null;
+ if(k==="profil_qualite"&&L)o=L.profils.map(x=>({v:x.id,t:x.nom}));
+ if((k==="profil_meta"||k==="profil_meta_tout")&&L)o=L.metas.map(x=>({v:x.id,t:x.nom}));
+ if(k==="racine"&&L)o=L.dossiers.map(x=>({v:x,t:x}));
+ if(k==="profil_films"&&Ra)o=Ra.profils.map(x=>({v:x.id,t:x.nom}));
+ if(k==="jellyfin_utilisateur"&&J)o=J.utilisateurs.map(x=>({v:x,t:x}));
+ if(!o)o=cur?[{v:cur,t:(k==="racine"||k==="jellyfin_utilisateur")?cur:`n° ${cur} (enregistré)`}]:[];
+ return o}
+function optionsHTML(k,cur){cur=String(cur??"");const o=optsDe(k,cur);
+ return (k in VIDE?`<option value="">${esc(VIDE[k])}</option>`:"")+o.map(x=>`<option value="${esc(x.v)}"${String(x.v)===cur?" selected":""}>${esc(x.t)}</option>`).join("")}
+function sel(k,lib,aide){return `<label class="champ"><span>${lib}</span><select data-k="${k}">${optionsHTML(k,RG.valeurs[k])}</select>${aide?`<small>${aide}</small>`:""}</label>`}
+function remplir(k){const e=document.querySelector(`#zR [data-k="${k}"]`);if(!e)return;const cur=e.value;e.innerHTML=optionsHTML(k,cur);
+ if(!e.value&&!FACULTATIF.has(k)&&e.options.length>1){let i=1;
+  if(k==="profil_qualite"){const q=document.querySelector('#zR [data-k="qualite"]:checked');const re=q&&q.value==="toutes"?null:/lossless|flac|sans perte/i;
+   if(re)for(let j=1;j<e.options.length;j++)if(re.test(e.options[j].text)){i=j;break}}
+  e.selectedIndex=i}}
+function radio(k,val,lib,on,aide){return `<label class="opt"><input type="radio" name="r_${k}" data-k="${k}" value="${val}"${on?" checked":""}${k==="serveur"?' onchange="basculerServeur()"':""}><span><b>${lib}</b>${aide?`<small>${aide}</small>`:""}</span></label>`}
+function bloc(titre,sous,corps){return `<section class="reg"><h2>${titre}</h2>${sous?`<p>${sous}</p>`:""}${corps}</section>`}
+function btnTest(s){return `<div class="reg-test"><button class="btn ghost" type="button" onclick="tester('${s}',this)">Tester la connexion</button><span id="res_${s}"></span></div>`}
+function lignesIx(){const sp=x=>String(x||"").split(",").map(t=>t.trim()).filter(Boolean),ex=sp(RG.valeurs.indexeurs_exclus),pr=sp(RG.valeurs.indexeurs_preferes),dom={};
+ document.querySelectorAll("#zR [data-ix]").forEach(e=>dom[e.dataset.ix]=e.value);
+ const noms=[...new Set([...((OPT.prowlarr||{}).indexeurs||[]),...ex,...pr,...Object.keys(dom)])].sort((a,b)=>a.localeCompare(b));
+ if(!noms.length)return `<small>Teste la connexion à Prowlarr pour voir la liste de tes indexeurs.</small>`;
+ return noms.map(n=>{const v=dom[n]??(ex.includes(n)?"x":pr.includes(n)?"p":"");
+  return `<div class="ix"><span>${esc(n)}</span><select data-ix="${esc(n)}"><option value="">Normal</option><option value="p"${v==="p"?" selected":""}>Préféré</option><option value="x"${v==="x"?" selected":""}>Ignoré</option></select></div>`}).join("")}
+function basculerServeur(){const j=document.querySelector('#zR [data-k="serveur"]:checked').value==="jellyfin";
+ document.getElementById("bPlex").hidden=j;document.getElementById("bJelly").hidden=!j}
+function rendreReglages(){const v=RG.valeurs,j=v.serveur==="jellyfin",P={"1month":"30 derniers jours","3month":"3 derniers mois","6month":"6 derniers mois","12month":"12 derniers mois"};
+ let h=RG.complet?"":`<div class="reg-info"><b>Bienvenue !</b> Pour commencer, remplis au moins ton serveur multimédia, Lidarr et le contact MusicBrainz, puis appuie sur « Enregistrer ». Le bouton « Tester la connexion » vérifie chaque service et remplit les menus.<br><b>Il manque :</b> ${RG.manque.map(esc).join(", ")}</div>`;
+ h+=bloc("Serveur multimédia","Découverte lit ce que tu écoutes pour te proposer des albums.",
+  `<div class="choix">${radio("serveur","plex","Plex",!j)}${radio("serveur","jellyfin","Jellyfin / Emby",j)}</div>
+  <div id="bPlex"${j?" hidden":""}>${inp("plex_url","Adresse de Plex","Ex. http://192.168.1.10:32400")}${inp("plex_token","Jeton Plex","Le « X-Plex-Token » du compte propriétaire du serveur. Clé déjà enregistrée : laisse le champ vide pour la garder.")}${btnTest("plex")}</div>
+  <div id="bJelly"${j?"":" hidden"}>${inp("jellyfin_url","Adresse de Jellyfin","Ex. http://192.168.1.10:8096")}${inp("jellyfin_cle","Clé API","Tableau de bord → Clés API → « + »")}${btnTest("jellyfin")}${sel("jellyfin_utilisateur","Écoutes prises en compte","Jellyfin ne garde que la dernière date d'écoute de chaque morceau : le classement est approximatif.")}</div>`);
+ h+=bloc("Lidarr","Télécharge les albums que tu demandes.",inp("lidarr_url","Adresse de Lidarr","Ex. http://192.168.1.10:8686")+inp("lidarr_cle","Clé API","Lidarr → Settings → General → API Key")+btnTest("lidarr")
+  +sel("profil_qualite","Profil de qualité")+sel("profil_meta","Profil de métadonnées des albums","Choisis celui qui ne garde que les albums studio")
+  +sel("profil_meta_tout","Profil de métadonnées « tout »","Pour les EP, live et compilations demandés dans la liste de souhaits")+sel("racine","Dossier de la musique"));
+ h+=bloc("Qualité de la musique","",`<div class="choix col">${radio("qualite","sans_perte","Sans perte uniquement (FLAC, ALAC)",v.qualite!=="toutes","Ne propose que les albums trouvés en sans perte chez tes indexeurs (vérifié avec Prowlarr).")}${radio("qualite","toutes","Toutes qualités",v.qualite==="toutes","Aucune vérification : Lidarr choisit la version selon son profil de qualité.")}</div>`);
+ h+=bloc("Prowlarr <em>facultatif</em>","Vérifie qu'un album existe dans la qualité voulue, et lance une recherche de secours quand Lidarr ne trouve rien.",
+  inp("prowlarr_url","Adresse de Prowlarr","Ex. http://192.168.1.10:9696")+inp("prowlarr_cle","Clé API","Prowlarr → Settings → General → API Key")+btnTest("prowlarr")
+  +`<div class="champ"><span>Indexeurs</span><div id="ixs">${lignesIx()}</div><small>« Préféré » : essayé en premier · « Ignoré » : jamais utilisé par la recherche de secours</small></div>`);
+ h+=bloc("MusicBrainz","La base de données musicale MusicBrainz demande un moyen de contact à chaque programme qui l'interroge.",inp("mb_contact","Ton adresse e-mail (ou l'adresse d'une page web)","Envoyée uniquement à MusicBrainz, dans chaque requête","email"));
+ h+=bloc("Films <em>facultatif</em>","Fait apparaître l'onglet Films. Les propositions sont calculées par les scripts du dossier films/.",
+  inp("radarr_url","Adresse de Radarr","Ex. http://192.168.1.10:7878")+inp("radarr_cle","Clé API","Radarr → Settings → General → API Key")+btnTest("radarr")+sel("profil_films","Profil de qualité des films"));
+ h+=bloc("Avancé","",`<label class="champ"><span>Écoutes prises en compte</span><select data-k="periode">${Object.entries(P).map(([k,t])=>`<option value="${k}"${v.periode===k?" selected":""}>${t}</option>`).join("")}</select></label>`
+  +inp("affiches","Albums affichés chaque jour","","number")+inp("reserve","Albums gardés en réserve","","number")+inp("heure_recalcul_utc","Heure du calcul de nuit (UTC)","De 0 à 23","number"));
+ h+=`<div class="reg-fin"><button class="btn prim" onclick="enregistrer(this)">Enregistrer</button><span id="msgR"></span></div>
+  <p class="reg-note">Les clés restent sur ton serveur : la page ne les réaffiche jamais. Découverte n'a pas de mot de passe : ne l'ouvre pas sur Internet sans protection (VPN, ou mot de passe devant). Version ${esc(RG.version)}.</p>`;
+ document.getElementById("zR").innerHTML=h}
+function valeursForm(){const v={};document.querySelectorAll("#zR [data-k]").forEach(e=>{if(e.type==="radio"){if(e.checked)v[e.dataset.k]=e.value}else v[e.dataset.k]=e.value.trim()});
+ const ex=[],pr=[];document.querySelectorAll("#zR [data-ix]").forEach(e=>{if(e.value==="x")ex.push(e.dataset.ix);if(e.value==="p")pr.push(e.dataset.ix)});
+ v.indexeurs_exclus=ex.join(",");v.indexeurs_preferes=pr.join(",");return v}
+async function tester(s,b){const v=valeursForm(),r=document.getElementById("res_"+s);b.disabled=true;r.className="";r.textContent="Test en cours…";
+ try{const j=await (await fetch("api/reglages/tester",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({service:s,url:v[s+"_url"],cle:v[CLE_DE[s]]})})).json();
+  r.className=j.ok?"rg-ok":"rg-ko";r.textContent=(j.ok?"✓ ":"✕ ")+j.message;
+  if(j.ok){OPT[s]=j;
+   if(s==="lidarr")["profil_qualite","profil_meta","profil_meta_tout","racine"].forEach(remplir);
+   if(s==="radarr")remplir("profil_films");if(s==="jellyfin")remplir("jellyfin_utilisateur");
+   if(s==="prowlarr")document.getElementById("ixs").innerHTML=lignesIx()}}
+ catch(e){r.className="rg-ko";r.textContent="✕ Connexion impossible"}b.disabled=false}
+async function enregistrer(b){b.disabled=true;const m=()=>document.getElementById("msgR");
+ try{const j=await (await fetch("api/reglages",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({valeurs:valeursForm()})})).json();
+  if(!j.ok){m().className="rg-ko";m().textContent="✕ "+j.message;b.disabled=false;return}
+  const avant=RG.complet;RG=j;majOnglets();rendreReglages();
+  m().className=j.complet?"rg-ok":"rg-ko";
+  m().textContent=j.complet?(avant?"✓ Réglages enregistrés":"✓ C'est prêt ! Le premier calcul des suggestions démarre (quelques minutes)."):"Enregistré. Il manque encore : "+j.manque.join(", ");
+  if(j.complet&&!avant)charger();toast("Réglages enregistrés")}
+ catch(e){m().className="rg-ko";m().textContent="✕ Enregistrement impossible";b.disabled=false}}
+initReglages();
 </script></body></html>"""
 
 
@@ -1643,7 +1939,13 @@ class Gestion(BaseHTTPRequestHandler):
             if len(q) < 2:
                 return self.envoyer(400, "recherche trop courte", "text/plain; charset=utf-8")
             return self.envoyer(200, json.dumps(chercher_artistes(q[:80]), ensure_ascii=False))
+        if p == "/api/reglages":
+            return self.envoyer(200, json.dumps(etat_reglages(), ensure_ascii=False))
         if p == "/api/films":
+            if not films_actifs():
+                return self.envoyer(404, "Onglet Films non configuré (Radarr, dans les réglages)", "text/plain; charset=utf-8")
+            if not os.path.exists(FILMS_FICHIER):
+                return self.envoyer(404, "Aucune proposition de films pour l'instant : elles sont calculées par les scripts du dossier films/", "text/plain; charset=utf-8")
             try:
                 return self.envoyer(200, json.dumps(films_propositions(), ensure_ascii=False))
             except Exception as e:
@@ -1693,6 +1995,18 @@ class Gestion(BaseHTTPRequestHandler):
         if p == "/api/rafraichir":
             threading.Thread(target=calculer, daemon=True).start()
             return self.envoyer(200, '{"ok": true}')
+        if p == "/api/reglages":
+            avant = manquants()
+            err = enregistrer_reglages(corps.get("valeurs") or {}, corps.get("effacer") or [])
+            if err:
+                return self.envoyer(400, json.dumps({"ok": False, "message": err}, ensure_ascii=False))
+            log("réglages enregistrés")
+            if avant and not manquants() and not etat["en_cours"]:      # vient d'être complété : premier calcul
+                threading.Thread(target=calculer, daemon=True).start()
+            return self.envoyer(200, json.dumps({"ok": True, **etat_reglages()}, ensure_ascii=False))
+        if p == "/api/reglages/tester":
+            r = tester_service(str(corps.get("service", "")), corps.get("url"), str(corps.get("cle") or "").strip())
+            return self.envoyer(200, json.dumps(r, ensure_ascii=False))
         if p == "/api/films/recharger":
             with open(FILMS_RECHARGER, "w") as f:
                 f.write(time.strftime("%Y-%m-%d %H:%M:%S"))
@@ -1759,12 +2073,14 @@ class Gestion(BaseHTTPRequestHandler):
 
 
 def main():
-    manque = [k for k, v in (("PLEX_TOKEN", PLEX_TOKEN), ("MB_CONTACT", MB_CONTACT), ("LIDARR_API_KEY", LIDARR_KEY)) if not v]
-    if manque:
-        sys.exit("Variables manquantes dans .env : " + ", ".join(manque))
     os.makedirs(os.path.dirname(DB), exist_ok=True)
     init_db()
     migrer_db()
+    appliquer_reglages()
+    if manquants():
+        log("à régler dans la page « Réglages » : " + ", ".join(manquants()))
+        if "--calculer" in sys.argv or "--selection" in sys.argv:
+            sys.exit("réglages incomplets")
     if "--calculer" in sys.argv or "--selection" in sys.argv:
         if "--selection" in sys.argv:
             sel = selection_du_jour()
@@ -1788,7 +2104,7 @@ def main():
     if os.environ.get("SANS_TACHES"):          # test : serveur seul, ni calcul ni suivi (aucune action dans Lidarr)
         log("mode test : tâches de fond désactivées")
     else:
-        if vide:
+        if vide and not manquants():
             threading.Thread(target=calculer, daemon=True).start()
         else:                                   # notes MusicBrainz des albums déjà proposés (cache 30 j)
             with verrou_db, db() as c:
@@ -1798,6 +2114,12 @@ def main():
     log(f"Découverte {VERSION} sur le port {PORT}")
     ThreadingHTTPServer(("0.0.0.0", PORT), Gestion).serve_forever()
 
+
+try:                                    # scripts annexes qui importent ce module : mêmes réglages que l'application
+    if os.path.exists(DB):
+        appliquer_reglages()
+except Exception:
+    pass
 
 if __name__ == "__main__":
     main()

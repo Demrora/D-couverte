@@ -6,14 +6,16 @@ services:
     container_name: decouverte
     command: ["python3", "-u", "/app/app.py"]
     user: "1000:1000"
-    env_file: ./decouverte/.env
+    env_file:                                   # facultatif : tout se règle dans la page « Réglages »
+      - path: ./decouverte/.env
+        required: false
     environment:
-      - TZ=Europe/Brussels
+      - TZ=Europe/Paris                         # votre fuseau horaire
       - DB=/data/decouverte.db
     volumes:
       - ./decouverte/app.py:/app/app.py:ro
       - ./config/decouverte:/data
-      - /chemin/vers/Musique-FLAC:/musique:ro     # bibliothèque FLAC (lecture seule)
+      - /chemin/vers/Musique:/musique:ro          # facultatif : bibliothèque musicale (lecture seule)
       - /chemin/vers/courses:/courses:ro           # facultatif : liste de courses (suivi-courses.csv)
     ports:
       - "8689:8689"
