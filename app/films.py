@@ -109,8 +109,14 @@ def _cache(nom, chemin, alleger):
     return x
 
 
+def _suffixe():
+    """Les fiches gardent seulement les traductions de la langue réglée : un cache par langue."""
+    lg = CFG.get("langue", "fr")
+    return "" if lg == "fr" else f"-{lg}"
+
+
 def film(tid):
-    return _cache(f"{tid}.json", f"movie/{tid}", _alleger)
+    return _cache(f"{tid}{_suffixe()}.json", f"movie/{tid}", _alleger)
 
 
 def collection(cid):
@@ -118,7 +124,7 @@ def collection(cid):
         return {"Name": c.get("Name"), "Translations": _traductions(c),
                 "Parts": [{**{k: x.get(k) for k in ("TmdbId", "Title", "Year", "InCinema", "Premier", "DigitalRelease", "Runtime")},
                            "MovieRatings": _note(x), "Translations": _traductions(x)} for x in (c.get("Parts") or [])]}
-    return _cache(f"col-{cid}.json", f"movie/collection/{cid}", alleger)
+    return _cache(f"col-{cid}{_suffixe()}.json", f"movie/collection/{cid}", alleger)
 
 
 def chercher(terme):

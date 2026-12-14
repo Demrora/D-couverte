@@ -4,15 +4,15 @@ Python standard uniquement (aucune dépendance). Données : /data/decouverte.db 
 Règles Lidarr : jamais de Refresh Artist, jamais de recherche globale ; un nouvel artiste est ajouté
 avec Monitor = None, sans recherche ; seul l'album demandé est surveillé (contrôle avant la recherche) ;
 une fois l'album disponible, album et artiste sont dé-surveillés."""
-import datetime, html, json, os, random, re, sqlite3, sys, threading, time, traceback, unicodedata
+import datetime, hashlib, hmac, html, json, os, random, re, secrets, sqlite3, sys, threading, time, traceback, unicodedata
 import urllib.error, urllib.parse, urllib.request
 from collections import defaultdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import films, notes_albums      # modules voisins (même dossier)
+import films, langues, notes_albums, series      # modules voisins (même dossier)
 
-VERSION = "2.9"
+VERSION = "3.0"
 # Réglages modifiables dans la page « Réglages » (⚙) : voir REGLAGES et appliquer_reglages() plus bas.
 # Les valeurs ci-dessous ne sont que provisoires, avant la lecture de la base.
 SERVEUR, PLEX_URL, PLEX_TOKEN, JELLYFIN_URL, JELLYFIN_KEY, JELLYFIN_USER, MB_CONTACT = "plex", "", "", "", "", "", ""
@@ -26,6 +26,7 @@ MUSIQUE = os.environ.get("MUSIQUE_LOCALE", "/musique")          # bibliothèque 
 DB = os.environ.get("DB", "/data/decouverte.db")
 DATA = os.path.dirname(DB) or "."
 FILMS_FICHIER = os.path.join(DATA, "films-propositions.json")     # calculé par films.py
+SERIES_FICHIER = os.path.join(DATA, "series-propositions.json")   # calculé par series.py
 NOTES_FICHIER = os.path.join(DATA, "notes-albums.json")           # calculé par notes_albums.py
 COURSES = os.environ.get("COURSES", "/courses/suivi-courses.csv")   # liste de courses externe (facultatif, lecture seule)
 PORT = int(os.environ.get("PORT", "8689"))
@@ -101,6 +102,7 @@ def http_json(url, headers=None, methode="GET", donnees=None, timeout=60):
 # ------------------------------------------------------------------ réglages (page ⚙)
 # Ordre de priorité : valeur enregistrée dans la page > variable d'environnement > valeur par défaut.
 REGLAGES = {   # clé : (variable d'environnement, défaut, secret)
+    "langue": ("LANGUE", "", False),                           # fr | en (vide = langue du navigateur)
     "serveur": ("SERVEUR", "plex", False),                     # plex | jellyfin
     "plex_url": ("PLEX_URL", "http://plex:32400", False),
     "plex_token": ("PLEX_TOKEN", "", True),
@@ -135,10 +137,26 @@ REGLAGES = {   # clé : (variable d'environnement, défaut, secret)
     "reserve": ("RESERVE", "180", False),
     "affiches": ("AFFICHES", "60", False),
     "heure_recalcul_utc": ("HEURE_RECALCUL_UTC", "2", False),
+    "mot_de_passe": ("MOT_DE_PASSE", "", True),                  # gardé sous forme d'empreinte (PBKDF2)
+    "auth_entete": ("AUTH_ENTETE", "", False),                    # ex. Remote-User (Authelia, Authentik) : proxy de confiance
+    "cle_api": ("CLE_API", "", True),                              # pour les scripts : en-tête X-Api-Key
+    "tmdb_cle": ("TMDB_API_KEY", "", True),                        # clé gratuite themoviedb.org (onglet Séries)
+    "sonarr_url": ("SONARR_URL", "http://sonarr:8989", False),
+    "sonarr_cle": ("SONARR_API_KEY", "", True),
+    "profil_series": ("PROFIL_SERIES", "", False),
+    "series_dossier": ("SERIES_DOSSIER", "", False),
+    "series_surveiller": ("SERIES_SURVEILLER", "firstSeason", False),  # firstSeason | all | pilot | future
+    "series_nombre": ("SERIES_NOMBRE", "40", False),
+    "notif_ntfy": ("NOTIF_NTFY", "", True),                        # ex. https://ntfy.sh/mon-sujet
+    "notif_ntfy_jeton": ("NOTIF_NTFY_JETON", "", True),            # facultatif : serveur ntfy protégé
+    "notif_discord": ("NOTIF_DISCORD", "", True),                  # adresse du webhook Discord
+    "notif_telegram_jeton": ("NOTIF_TELEGRAM_JETON", "", True),    # jeton du bot Telegram
+    "notif_telegram_chat": ("NOTIF_TELEGRAM_CHAT", "", False),     # identifiant de la conversation
+    "notif_evenements": ("NOTIF_EVENEMENTS", "album,introuvable,film,serie", False),
 }
 # clé secrète -> réglage d'adresse : une clé n'est jamais renvoyée vers une NOUVELLE adresse sans être ressaisie
 CLE_URL = {"plex_token": "plex_url", "jellyfin_cle": "jellyfin_url", "lidarr_cle": "lidarr_url",
-           "prowlarr_cle": "prowlarr_url", "radarr_cle": "radarr_url"}
+           "prowlarr_cle": "prowlarr_url", "radarr_cle": "radarr_url", "sonarr_cle": "sonarr_url"}
 PERIODES = {"1month": 30, "3month": 90, "6month": 180, "12month": 365}
 REG = {}
 
@@ -163,7 +181,7 @@ def appliquer_reglages(v=None):
     global LIDARR, LIDARR_KEY, PROWLARR, PROWLARR_KEY, RADARR, RADARR_KEY, RACINE
     global PROFIL_QUALITE, PROFIL_META, PROFIL_META_TOUT, PROFIL_FILMS, QUALITE, PERIODE, JOURS_ECOUTES
     global RESERVE, AFFICHES, HEURE_RECALCUL_UTC, INDEXEURS_EXCLUS, INDEXEURS_PREFERES
-    global FILMS_OBJECTIF, FILMS_BIBS, FILMS_DOSSIER, FILMS_DOSSIER_ANIM
+    global FILMS_OBJECTIF, FILMS_BIBS, FILMS_DOSSIER, FILMS_DOSSIER_ANIM, SONARR, SONARR_KEY, PROFIL_SERIES, SERIES_DOSSIER
     v = v or lire_reglages()
     REG.clear(); REG.update(v)
     url = lambda k: str(v[k] or "").strip().rstrip("/")
@@ -187,13 +205,256 @@ def appliquer_reglages(v=None):
     INDEXEURS_EXCLUS, INDEXEURS_PREFERES = _liste(v["indexeurs_exclus"]), _liste(v["indexeurs_preferes"])
     FILMS_OBJECTIF, FILMS_BIBS = _entier(v["films_objectif"], 1000) or 1000, _liste(v["films_bibliotheques"])
     FILMS_DOSSIER, FILMS_DOSSIER_ANIM = str(v["films_dossier"] or "").strip(), str(v["films_dossier_animation"] or "").strip()
+    SONARR, SONARR_KEY = url("sonarr_url"), v["sonarr_cle"]
+    PROFIL_SERIES, SERIES_DOSSIER = _entier(v["profil_series"]), str(v["series_dossier"] or "").strip()
+    series.CFG.clear()
+    series.CFG.update(data=DATA, fichier=SERIES_FICHIER, ua=UA, serveur=SERVEUR, plex_url=PLEX_URL, plex_token=PLEX_TOKEN,
+                      jellyfin_url=JELLYFIN_URL, jellyfin_cle=JELLYFIN_KEY, jellyfin_utilisateur=JELLYFIN_USER,
+                      sonarr_url=SONARR, sonarr_cle=SONARR_KEY, tmdb_cle=str(v["tmdb_cle"] or "").strip(),
+                      nombre=min(_entier(v["series_nombre"], 40) or 40, 200), langue="en-US" if v["langue"] == "en" else "fr-FR")
     films.CFG.clear()
-    films.CFG.update(data=DATA, fichier=FILMS_FICHIER, ua=UA, serveur=SERVEUR, plex_url=PLEX_URL, plex_token=PLEX_TOKEN,
+    films.CFG.update(data=DATA, fichier=FILMS_FICHIER, ua=UA, langue="en" if v["langue"] == "en" else "fr", serveur=SERVEUR, plex_url=PLEX_URL, plex_token=PLEX_TOKEN,
                      jellyfin_url=JELLYFIN_URL, jellyfin_cle=JELLYFIN_KEY, jellyfin_utilisateur=JELLYFIN_USER,
                      radarr_url=RADARR, radarr_cle=RADARR_KEY, objectif=FILMS_OBJECTIF, bibliotheques=FILMS_BIBS,
                      max_actifs=_entier(v["films_max_actifs"], 6), max_par_passage=_entier(v["films_max_passage"], 4),
                      min_libre_go=_entier(v["films_min_libre_go"], 25), chemin_disque=str(v["films_chemin_disque"] or "").strip(),
                      chemin_nas=str(v["films_chemin_nas"] or "").strip())
+
+
+# ------------------------------------------------------------------ séries (Sonarr)
+def series_propositions():
+    doc = json.load(open(SERIES_FICHIER, encoding="utf-8"))
+    sn = {x["tvdbId"]: x for x in series.sonarr("series") or []}
+    en_file = {q.get("seriesId") for q in (series.sonarr("queue?pageSize=500") or {}).get("records", [])}
+    for x in doc["series"]:
+        m = sn.get(x["tvdb"])
+        if not m:
+            x["statut"] = ""
+        elif (m.get("statistics") or {}).get("episodeFileCount"):
+            x["statut"] = "disponible"
+        elif m["id"] in en_file:
+            x["statut"] = "en téléchargement"
+        else:
+            x["statut"] = "demandé"
+    ec = series.ecartees()
+    doc["series"] = [x for x in doc["series"] if x["statut"] or x["tmdb"] not in ec]
+    doc["recharge"], doc["calcul_erreur"] = series.etat["en_cours"], series.etat["erreur"]
+    return doc
+
+
+def demander_serie(tmdb_id):
+    doc = json.load(open(SERIES_FICHIER, encoding="utf-8"))
+    x = next((s for s in doc["series"] if s["tmdb"] == tmdb_id), None)
+    if not x:
+        return 404, "série absente des propositions"
+    if any(m["tvdbId"] == x["tvdb"] for m in series.sonarr("series") or []):
+        return 409, "déjà dans Sonarr"
+    m = (series.sonarr(f"series/lookup?term=tvdb:{x['tvdb']}") or [None])[0]
+    if not m:
+        return 404, "Sonarr ne trouve pas cette série"
+    surv = REG.get("series_surveiller") if REG.get("series_surveiller") in ("firstSeason", "all", "pilot", "future") else "firstSeason"
+    m.update({"qualityProfileId": PROFIL_SERIES, "rootFolderPath": SERIES_DOSSIER, "monitored": True, "seasonFolder": True,
+              "addOptions": {"monitor": surv, "searchForMissingEpisodes": True}})
+    try:                                        # Sonarr v3 demande aussi un profil de langue (supprimé dans la v4)
+        lp = series.sonarr("languageprofile")
+        if lp:
+            m["languageProfileId"] = lp[0]["id"]
+    except Exception:
+        pass
+    series.sonarr("series", "POST", m)
+    cache_set(f"serie-demandee:{x['tvdb']}", x["titre"])
+    log("séries : ajoutée à Sonarr", x["titre"], f"({x.get('annee')})", surv)
+    return 200, "ajoutée à Sonarr"
+
+
+def notifier_series_arrivees():
+    if "serie" not in _liste(REG.get("notif_evenements")) or not canaux_notif():
+        return
+    with verrou_db, db() as c:
+        dem = {int(r["cle"].split(":")[1]): json.loads(r["valeur"]) for r in c.execute("SELECT cle, valeur FROM cache WHERE cle LIKE 'serie-demandee:%'")}
+    if not dem:
+        return
+    for m in series.sonarr("series") or []:
+        if m["tvdbId"] in dem and (m.get("statistics") or {}).get("episodeFileCount") and not deja_notifie(f"serie:{m['tvdbId']}"):
+            notifier("serie", T("📺 Série arrivée", "📺 Show arrived"), dem[m["tvdbId"]] + T(" : les premiers épisodes sont là", ": the first episodes are here"))
+
+
+# ------------------------------------------------------------------ notifications (ntfy, Discord, Telegram)
+def page_langue():
+    """Script de traduction : langue réglée, ou celle du navigateur tant que rien n'est enregistré."""
+    lg = REG.get("langue") or ""
+    if lg == "fr":
+        return "<script>window.tr=s=>s;window.LANGUE='fr'</script>"
+    return langues.script("en", "true" if lg == "en" else "!(navigator.language||'').toLowerCase().startsWith('fr')")
+
+
+def T(fr, en):
+    """Texte envoyé hors de la page (notifications) : dans la langue réglée."""
+    return en if REG.get("langue") == "en" else fr
+
+
+def canaux_notif():
+    return [n for n, ok in (("ntfy", REG.get("notif_ntfy")), ("Discord", REG.get("notif_discord")),
+                            ("Telegram", REG.get("notif_telegram_jeton") and REG.get("notif_telegram_chat"))) if ok]
+
+
+def _envoyer_notif(titre, message):
+    """Envoie à chaque canal réglé ; renvoie {canal: "ok" ou message d'erreur}."""
+    res = {}
+    def essai(canal, f):
+        try:
+            f(); res[canal] = "ok"
+        except Exception as e:
+            res[canal] = f"{getattr(e, 'code', '') or type(e).__name__}"
+            log("notification", canal, res[canal])
+    if REG.get("notif_ntfy"):
+        u = urllib.parse.urlparse(REG["notif_ntfy"].strip())
+        h = {"Authorization": f"Bearer {REG['notif_ntfy_jeton']}"} if REG.get("notif_ntfy_jeton") else {}
+        essai("ntfy", lambda: http_json(f"{u.scheme}://{u.netloc}/", h, "POST",
+                                         {"topic": u.path.strip("/"), "title": titre, "message": message}, timeout=20))
+    if REG.get("notif_discord"):
+        essai("Discord", lambda: http_json(REG["notif_discord"].strip(), None, "POST", {"content": f"**{titre}**\n{message}"[:1900]}, timeout=20))
+    if REG.get("notif_telegram_jeton") and REG.get("notif_telegram_chat"):
+        essai("Telegram", lambda: http_json(f"https://api.telegram.org/bot{REG['notif_telegram_jeton'].strip()}/sendMessage", None, "POST",
+                                            {"chat_id": REG["notif_telegram_chat"].strip(), "text": f"{titre}\n{message}"}, timeout=20))
+    return res
+
+
+def notifier(evenement, titre, message):
+    """evenement : album | introuvable | film | serie (cochés dans les réglages). Envoi en arrière-plan."""
+    if evenement in _liste(REG.get("notif_evenements")) and canaux_notif():
+        threading.Thread(target=_envoyer_notif, args=(titre, message), daemon=True).start()
+
+
+def deja_notifie(cle_):
+    """Vrai si cette arrivée a déjà été signalée (et la note comme signalée)."""
+    with verrou_db, db() as c:
+        if c.execute("SELECT 1 FROM cache WHERE cle = ?", ("notif:" + cle_,)).fetchone():
+            return True
+        c.execute("INSERT INTO cache VALUES (?, '1', ?)", ("notif:" + cle_, time.time()))
+    return False
+
+
+def notifier_films_arrives():
+    """Films proposés par Découverte et arrivés dans Radarr depuis le dernier passage. Au premier passage, rien n'est
+    envoyé : les films déjà présents sont seulement notés."""
+    if not os.path.exists(FILMS_FICHIER) or "film" not in _liste(REG.get("notif_evenements")) or not canaux_notif():
+        return
+    premier = cache_get("notif:films-init", 10 ** 9) is None
+    props = {f["tmdb"]: f for f in json.load(open(FILMS_FICHIER, encoding="utf-8"))["films"]}
+    for m in radarr("movie") or []:
+        f = props.get(m["tmdbId"])
+        if f and m.get("hasFile") and not deja_notifie(f"film:{m['tmdbId']}") and not premier:
+            notifier("film", T("🎬 Film arrivé", "🎬 Movie arrived"), f"{f.get('titre_fr') or f['titre']} ({f.get('annee') or ''})")
+    cache_set("notif:films-init", 1)
+
+
+# ------------------------------------------------------------------ installation sur l'écran d'accueil (PWA)
+_icones = {}
+
+
+def icone_png(taille):
+    """Icône de l'app (dégradé violet -> rose, anneau blanc), dessinée en Python standard et gardée en mémoire."""
+    if taille in _icones:
+        return _icones[taille]
+    import struct, zlib
+    c, r_ext, r_int, r_pt = taille / 2, taille * 0.32, taille * 0.24, taille * 0.075
+    lignes = bytearray()
+    for y in range(taille):
+        lignes.append(0)
+        for x in range(taille):
+            t = (x + y) / (2 * taille)
+            fond = (round(124 + (255 - 124) * t), round(92 + (92 - 92) * t), round(255 + (138 - 255) * t))
+            d = ((x + .5 - c) ** 2 + (y + .5 - c) ** 2) ** .5
+            blanc = max(0.0, min(1.0, min(r_ext - d, d - r_int) + .5), min(1.0, max(0.0, r_pt - d + .5)))
+            lignes += bytes(round(f + (255 - f) * blanc) for f in fond)
+    morceau = lambda typ, data: struct.pack(">I", len(data)) + typ + data + struct.pack(">I", zlib.crc32(typ + data) & 0xffffffff)
+    _icones[taille] = (b"\x89PNG\r\n\x1a\n" + morceau(b"IHDR", struct.pack(">IIBBBBB", taille, taille, 8, 2, 0, 0, 0))
+                       + morceau(b"IDAT", zlib.compress(bytes(lignes), 9)) + morceau(b"IEND", b""))
+    return _icones[taille]
+
+
+MANIFESTE = json.dumps({"name": "Découverte", "short_name": "Découverte", "start_url": "./", "scope": "./", "display": "standalone",
+                        "background_color": "#000000", "theme_color": "#0d0f14", "lang": "fr",
+                        "icons": [{"src": "icone-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable"},
+                                  {"src": "icone-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}]}, ensure_ascii=False)
+# Service worker minimal : rend l'app installable ; aucune mise en cache (les données doivent toujours être fraîches).
+SERVICE_WORKER = "self.addEventListener('install',e=>self.skipWaiting());self.addEventListener('activate',e=>self.clients.claim());" \
+                 "self.addEventListener('fetch',()=>{});"
+
+
+# ------------------------------------------------------------------ accès (mot de passe, proxy de confiance, clé API)
+SESSION_J = 90
+_essais = defaultdict(list)                  # adresse -> horodatages des échecs de connexion
+
+
+def empreinte(mdp, sel=None, tours=200_000):
+    sel = sel or secrets.token_hex(16)
+    h = hashlib.pbkdf2_hmac("sha256", mdp.encode(), bytes.fromhex(sel), tours).hex()
+    return f"pbkdf2${tours}${sel}${h}"
+
+
+def mdp_correct(mdp):
+    enr = str(REG.get("mot_de_passe") or "")
+    if enr and not enr.startswith("pbkdf2$"):       # donné en clair par la variable MOT_DE_PASSE
+        return hmac.compare_digest(mdp.encode(), enr.encode())
+    try:
+        _, tours, sel, h = enr.split("$")
+        return hmac.compare_digest(empreinte(mdp, sel, int(tours)), REG["mot_de_passe"])
+    except Exception:
+        return False
+
+
+def secret_session():
+    with verrou_db, db() as c:
+        r = c.execute("SELECT valeur FROM reglages WHERE cle = '_secret_session'").fetchone()
+        if r:
+            return r["valeur"]
+        v = secrets.token_hex(32)
+        c.execute("INSERT INTO reglages VALUES ('_secret_session', ?)", (v,))
+        return v
+
+
+def _signature(expire):
+    # l'empreinte du mot de passe fait partie de la signature : changer le mot de passe déconnecte tout le monde
+    return hmac.new(secret_session().encode(), f"{expire}|{REG.get('mot_de_passe', '')}".encode(), hashlib.sha256).hexdigest()
+
+
+def jeton_session():
+    expire = int(time.time()) + SESSION_J * 86400
+    return f"{expire}.{_signature(expire)}"
+
+
+def session_valide(jeton):
+    try:
+        expire, sig = jeton.split(".")
+        return int(expire) > time.time() and hmac.compare_digest(sig, _signature(int(expire)))
+    except Exception:
+        return False
+
+
+def acces_protege():
+    return bool(REG.get("mot_de_passe") or REG.get("auth_entete"))
+
+
+PAGE_CONNEXION = """<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Découverte</title><link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icone-180.png"><meta name="theme-color" content="#0d0f14">
+<style>:root{color-scheme:dark light;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0d0f14;color:#eef0f4}
+@media (prefers-color-scheme: light){body{background:#f4f5f9;color:#161a22}form{background:#fff!important}input{background:#f4f5f9!important;color:#161a22!important}}
+form{background:#161a22;padding:28px;border-radius:22px;width:min(340px,86vw);display:grid;gap:14px;box-shadow:0 10px 40px #0004}
+.logo{width:56px;height:56px;border-radius:16px;background:linear-gradient(135deg,#7c5cff,#ff5c8a);display:grid;place-items:center;margin:0 auto}
+.logo i{width:22px;height:22px;border-radius:50%;border:5px solid #fff}h1{margin:0;text-align:center;font-size:22px}
+input{font:inherit;font-size:16px;padding:12px 14px;border-radius:12px;border:1px solid #ffffff22;background:#0d0f14;color:#eef0f4}
+button{font:inherit;font-weight:700;padding:12px;border:0;border-radius:12px;background:#7c5cff;color:#fff;cursor:pointer}
+p{margin:0;color:#e5484d;text-align:center;font-size:14px;min-height:1em}</style></head><body>
+<form method="post" action="connexion"><div class="logo"><i></i></div><h1>Découverte</h1>
+<input type="password" name="mdp" placeholder="Mot de passe" autocomplete="current-password" autofocus required>
+<button>Se connecter</button><p>__ERREUR__</p></form>
+<script>if(navigator.language&&!navigator.language.startsWith("fr")){document.documentElement.lang="en";
+document.querySelector("input").placeholder="Password";document.querySelector("button").textContent="Sign in";
+const p=document.querySelector("p");if(p.textContent)p.textContent=p.textContent.startsWith("Trop")?"Too many attempts, try again in a few minutes":"Wrong password"}</script>
+</body></html>"""
 
 
 def manquants():
@@ -213,6 +474,10 @@ def manquants():
     return m
 
 
+def series_actives():
+    return bool(SONARR and SONARR_KEY and PROFIL_SERIES and SERIES_DOSSIER and REG.get("tmdb_cle"))
+
+
 def films_actifs():
     return bool(RADARR and RADARR_KEY and PROFIL_FILMS and FILMS_DOSSIER)
 
@@ -223,9 +488,10 @@ def nom_serveur():
 
 def etat_reglages():
     valeurs = {k: ("" if REGLAGES[k][2] else REG.get(k, "")) for k in REGLAGES}
+    valeurs["acces_protege"] = acces_protege()
     definis = {k: bool(REG.get(k)) for k in REGLAGES if REGLAGES[k][2]}
     m = manquants()
-    return {"valeurs": valeurs, "definis": definis, "manque": m, "complet": not m, "films": films_actifs(), "version": VERSION}
+    return {"valeurs": valeurs, "definis": definis, "manque": m, "complet": not m, "films": films_actifs(), "series": series_actives(), "version": VERSION}
 
 
 def enregistrer_reglages(nouveaux, effacer=()):
@@ -242,6 +508,10 @@ def enregistrer_reglages(nouveaux, effacer=()):
     for k in effacer:
         if k in REGLAGES and REGLAGES[k][2]:
             a_ecrire[k] = ""
+    if a_ecrire.get("mot_de_passe"):
+        if len(a_ecrire["mot_de_passe"]) < 8:
+            return "Le mot de passe doit faire au moins 8 caractères."
+        a_ecrire["mot_de_passe"] = empreinte(a_ecrire["mot_de_passe"])
     for k_cle, k_url in CLE_URL.items():               # adresse changée : la clé doit être ressaisie
         nouvelle_url = a_ecrire.get(k_url, actuel[k_url]).rstrip("/")
         if nouvelle_url != str(actuel[k_url] or "").rstrip("/") and actuel[k_cle] and k_cle not in a_ecrire:
@@ -257,7 +527,18 @@ def enregistrer_reglages(nouveaux, effacer=()):
 def tester_service(service, url, cle):
     """Teste la connexion à un service avec les valeurs saisies (clé vide = clé enregistrée, seulement si l'adresse
     n'a pas changé) et renvoie les choix utiles à la page (profils, dossiers, indexeurs, utilisateurs)."""
-    k_url = {"plex": "plex_url", "jellyfin": "jellyfin_url", "lidarr": "lidarr_url", "prowlarr": "prowlarr_url", "radarr": "radarr_url"}.get(service)
+    if service == "tmdb":
+        cle = cle or REG.get("tmdb_cle", "")
+        if not cle:
+            return {"ok": False, "message": "Clé manquante."}
+        try:
+            n = len((series.tmdb("genre/tv/list", cle) or {}).get("genres", []))
+            return {"ok": True, "message": f"TMDB répond ({n} genres de séries)"}
+        except urllib.error.HTTPError as e:
+            return {"ok": False, "message": "Clé refusée" if e.code in (401, 403) else f"TMDB répond avec l'erreur {e.code}"}
+        except Exception as e:
+            return {"ok": False, "message": f"TMDB ne répond pas ({type(e).__name__})"}
+    k_url = {"plex": "plex_url", "jellyfin": "jellyfin_url", "lidarr": "lidarr_url", "prowlarr": "prowlarr_url", "radarr": "radarr_url", "sonarr": "sonarr_url"}.get(service)
     if not k_url:
         return {"ok": False, "message": "service inconnu"}
     k_cle = next(k for k, u in CLE_URL.items() if u == k_url)
@@ -296,10 +577,10 @@ def tester_service(service, url, cle):
         if service == "prowlarr":
             ix = sorted(x["name"] for x in http_json(f"{url}/api/v1/indexer", {"X-Api-Key": cle}, timeout=15) or [] if x.get("enable", True))
             return {"ok": True, "message": f"Prowlarr répond · {len(ix)} indexeur(s) actif(s)", "indexeurs": ix}
-        if service == "radarr":
+        if service in ("radarr", "sonarr"):
             h = {"X-Api-Key": cle}
             st = http_json(f"{url}/api/v3/system/status", h, timeout=15) or {}
-            return {"ok": True, "message": f"Radarr {st.get('version', '')} répond",
+            return {"ok": True, "message": f"{service.capitalize()} {st.get('version', '')} répond",
                     "profils": [{"id": x["id"], "nom": x["name"]} for x in http_json(f"{url}/api/v3/qualityprofile", h, timeout=15) or []],
                     "dossiers": [x["path"] for x in http_json(f"{url}/api/v3/rootfolder", h, timeout=15) or []]}
     except urllib.error.HTTPError as e:
@@ -953,7 +1234,14 @@ def calculer():
 def maj_demande(mbid, **champs):
     champs["maj"] = time.time()
     with verrou_db, db() as c:
+        avant = c.execute("SELECT statut, artiste, album FROM demandes WHERE mbid = ?", (mbid,)).fetchone()
         c.execute(f"UPDATE demandes SET {', '.join(k + ' = ?' for k in champs)} WHERE mbid = ?", (*champs.values(), mbid))
+    st = champs.get("statut")
+    if avant and st != avant["statut"]:
+        if st == "disponible":
+            notifier("album", T("🎵 Album disponible", "🎵 Album available"), f"{avant['artiste']} — {avant['album']}")
+        elif st == "introuvable":
+            notifier("introuvable", T("Album introuvable", "Album not found"), f"{avant['artiste']} — {avant['album']}")
 
 
 def demander(carte):
@@ -1354,7 +1642,7 @@ def maj_notes():
 def boucle():
     """Toutes les minutes : suivi des albums demandés. Chaque nuit : suggestions. Toutes les 15 min : file d'attente des
     films. Chaque lundi : propositions de films. Chaque dimanche : notes des albums."""
-    dernier_jour, dernier_films, dernier_notes, derniere_file = None, None, None, 0
+    dernier_jour, dernier_films, dernier_notes, derniere_file, dernier_series, derniere_serie_notif = None, None, None, 0, None, 0
     while True:
         if manquants():                       # pas encore réglé : on attend la page « Réglages »
             time.sleep(60); continue
@@ -1371,12 +1659,24 @@ def boucle():
                 derniere_file = time.time()
                 try:
                     films.distribuer()
+                    notifier_films_arrives()
                 except Exception as e:
                     log("films : file d'attente", e)
             premier = not os.path.exists(FILMS_FICHIER) and dernier_films is None
             if premier or (t.tm_wday == 0 and t.tm_hour == (HEURE_RECALCUL_UTC + 1) % 24 and dernier_films != t.tm_yday):
                 dernier_films = t.tm_yday
                 en_fond(films.recalculer)
+        if series_actives():
+            if time.time() - derniere_serie_notif > 15 * 60:
+                derniere_serie_notif = time.time()
+                try:
+                    notifier_series_arrivees()
+                except Exception as e:
+                    log("séries : suivi", e)
+            premier = not os.path.exists(SERIES_FICHIER) and dernier_series is None
+            if premier or (t.tm_wday == 1 and t.tm_hour == (HEURE_RECALCUL_UTC + 1) % 24 and dernier_series != t.tm_yday):
+                dernier_series = t.tm_yday
+                en_fond(series.recalculer)
         if (not os.path.exists(NOTES_FICHIER) and dernier_notes is None) or \
                 (t.tm_wday == 6 and t.tm_hour == (HEURE_RECALCUL_UTC + 2) % 24 and dernier_notes != t.tm_yday):
             dernier_notes = t.tm_yday
@@ -1462,13 +1762,13 @@ def cartes_avec_statut():
     return [x for x in cartes if not x["statut"]], demandes
 
 
-PAGE = """<!doctype html><html lang="fr"><head><meta charset="utf-8">
+PAGE = """<!doctype html><html lang="fr"><head><meta charset="utf-8">__I18N__
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Découverte</title>
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Découverte"><meta name="theme-color" content="#0d0f14">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%237c5cff'/%3E%3Ccircle cx='50' cy='50' r='28' fill='none' stroke='white' stroke-width='8'/%3E%3Ccircle cx='50' cy='50' r='7' fill='white'/%3E%3C/svg%3E">
-<link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' fill='%237c5cff'/%3E%3Ccircle cx='50' cy='50' r='28' fill='none' stroke='white' stroke-width='8'/%3E%3Ccircle cx='50' cy='50' r='7' fill='white'/%3E%3C/svg%3E">
+<link rel="apple-touch-icon" href="icone-180.png"><link rel="manifest" href="manifest.webmanifest">
 <style>
 :root{--fond:#0d0f14;--surface:#161a22;--surface2:#1e2430;--ligne:#ffffff14;--texte:#eef0f4;--doux:#9aa3b2;--accent:#7c5cff;--accent2:#ff5c8a;
 --ok:#3ccf8e;--att:#f5b84b;--err:#ff6b6b;--ombre:0 10px 30px #0006;color-scheme:dark}
@@ -1565,8 +1865,10 @@ background:color-mix(in srgb,var(--fond) 82%,transparent);backdrop-filter:blur(1
 body[data-v=D]{--fond:#000;--surface:#1c1c1e;--surface2:#2c2c2e;--texte:#fff;--doux:#8e8e93;--accent:#fa2d48;--ligne:#ffffff1a}
 @media (prefers-color-scheme: light){body[data-v=D]{--fond:#fff;--surface:#f2f2f7;--surface2:#e5e5ea;--texte:#000;--doux:#8a8a8e;--ligne:#0000001a}}
 body[data-v=F]{--fond:#000;--surface:#1a1a1a;--surface2:#2a2a2a;--texte:#fff;--doux:#a8a8a8;--accent:#f5c518;--ligne:#ffffff1f;color-scheme:dark}
-body[data-v=D] .hero,body[data-v=F] .hero{background:none}
-body[data-v=D] .logo,body[data-v=F] .logo{display:none}
+body[data-v=T]{--fond:#0b0e14;--surface:#171b24;--surface2:#252b38;--texte:#fff;--doux:#9aa3b5;--accent:#4cc3ff;--ligne:#ffffff1f;color-scheme:dark}
+body[data-v=D] .hero,body[data-v=F] .hero,body[data-v=T] .hero{background:none}
+body[data-v=D] .logo,body[data-v=F] .logo,body[data-v=T] .logo{display:none}
+body[data-v=T] .onglets{background:var(--surface);border:0}
 body[data-v=D] h1{font-size:34px;font-weight:800;letter-spacing:-.03em}
 body[data-v=D] #bR{width:44px;height:44px;padding:0;border-radius:50%;background:var(--surface);color:var(--accent);font-size:20px}
 body[data-v=D] #bR .txt{display:none}
@@ -1669,6 +1971,13 @@ details.champ summary{cursor:pointer;font-size:14px;margin-top:6px}small.reg-not
 <div class="films-tete" id="teteF"></div>
 <div id="zF"><div class="prog" style="padding:0 16px"><span class="spin"></span>Chargement des propositions…</div></div>
 </div>
+<div id="vueT" hidden>
+<section class="hero"><div class="hero-h"><div class="logo"><i></i></div>
+<div><h1>Séries</h1><div class="sous" id="sousT">Des séries proches de celles que tu regardes</div></div><div class="esp"></div></div>
+<div class="onglets"><button class="onglet on" data-st="p" onclick="sousT('p')">Propositions<b id="nTP" hidden></b></button><button class="onglet" data-st="d" onclick="sousT('d')">Mes demandes<b id="nTD" hidden></b></button></div></section>
+<div class="films-tete" id="teteT"></div>
+<div id="zT"><div class="prog" style="padding:0 16px"><span class="spin"></span>Chargement des propositions…</div></div>
+</div>
 <div id="vueR" hidden>
 <section class="hero"><div class="hero-h"><div class="logo"><i></i></div>
 <div><h1>Réglages</h1><div class="sous">Connexion à ton serveur multimédia et à tes outils de téléchargement</div></div><div class="esp"></div></div></section>
@@ -1677,10 +1986,13 @@ details.champ summary{cursor:pointer;font-size:14px;margin-top:6px}small.reg-not
 <nav class="barre"><button id="tD" class="on" onclick="vue('D')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg>Découverte</button>
 <button id="tS" onclick="vue('S')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 21s-7.5-4.6-9.3-9.2C1.5 8.6 3.6 5 7.2 5c2 0 3.6 1.1 4.8 2.7C13.2 6.1 14.8 5 16.8 5c3.6 0 5.7 3.6 4.5 6.8C19.5 16.4 12 21 12 21z"/></svg>Liste de souhaits</button>
 <button id="tF" onclick="vue('F')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 9h4M3 15h4M17 9h4M17 15h4"/></svg>Films</button>
+<button id="tT" hidden onclick="vue('T')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="14" rx="2"/><path d="M8 2l4 4 4-4"/></svg>Séries</button>
 <button id="tR" onclick="vue('R')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Réglages</button></nav>
 <div class="voile" id="voile" onclick="if(event.target===this)fermer()"><div class="fiche" id="fiche"></div></div>
 <div class="toast" id="toast"></div>
 <script>
+if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
+{const f0=window.fetch;window.fetch=async(...a)=>{const r=await f0(...a);if(r.status===401)location.reload();return r}}
 const LIB={"en préparation":"Envoi à Lidarr…","demandé":"Demandé · recherche en cours","en téléchargement":"Téléchargement","disponible":"✓ Disponible","introuvable":"Introuvable","erreur":"Erreur","mauvais album":"Mauvais album (autre tome)"};
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 let D={cartes:[],demandes:[]},O="s";
@@ -1742,8 +2054,8 @@ charger();setInterval(charger,15000);
 
 /* ---------- barre d'onglets du bas ---------- */
 let V="D";
-function vue(v){V=v;document.body.dataset.v=v;for(const k of ["D","S","F","R"]){document.getElementById("vue"+k).hidden=v!==k;document.getElementById("t"+k).classList.toggle("on",v===k)}
- window.scrollTo(0,0);if(v==="S"&&SO==="l")chargerListe();if(v==="F")chargerFilms();if(v==="R")chargerReglages();}
+function vue(v){V=v;document.body.dataset.v=v;for(const k of ["D","S","F","T","R"]){document.getElementById("vue"+k).hidden=v!==k;document.getElementById("t"+k).classList.toggle("on",v===k)}
+ window.scrollTo(0,0);if(v==="S"&&SO==="l")chargerListe();if(v==="F")chargerFilms();if(v==="T")chargerSeries();if(v==="R")chargerReglages();}
 
 /* ---------- films ---------- */
 let FILMS=null,SF="p";
@@ -1810,6 +2122,55 @@ function suivreRecharge(){clearTimeout(ATTF);if(FILMS&&FILMS.recharge)ATTF=setTi
 async function toutDemander(cat,b){if(b)b.disabled=true;
  try{const r=await fetch("api/films/tout",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({categorie:cat})});const j=await r.json();toast(j.message||"Fait")}
  catch(e){toast("Demande impossible")}chargerFilms(true)}
+
+/* ---------- séries ---------- */
+let SER=null,ST="p",ATTT=null;
+const LIB_T={"demandé":"Recherche lancée","en téléchargement":"En téléchargement","disponible":"Dans la bibliothèque"};
+function sousT(o){ST=o;rendreSeries();window.scrollTo(0,0)}
+async function chargerSeries(silencieux){const z=document.getElementById("zT");
+ try{const r=await fetch("api/series");
+  if(r.status===503){z.innerHTML=`<div class="prog" style="padding:0 16px"><span class="spin"></span>${esc(await r.text())}</div>`;clearTimeout(ATTT);ATTT=setTimeout(()=>{if(V==="T")chargerSeries(true)},10000);return}
+  if(!r.ok)throw new Error(await r.text());SER=await r.json();rendreSeries();clearTimeout(ATTT);if(SER.recharge)ATTT=setTimeout(()=>chargerSeries(true),10000)}
+ catch(e){if(!silencieux)z.innerHTML=`<div class="vide">${esc(e.message)}<br><br><button class="btn ghost" onclick="rechargerT(this,1)">Recharger</button></div>`}}
+function noteT(x){return x.note?String(x.note).replace(".",","):"–"}
+function infoT(x){return [x.annee,x.saisons?x.saisons+" saison"+(x.saisons>1?"s":""):"",x.en_cours?"en cours":""].filter(Boolean).join(" · ")}
+function carteT(x,i,rang){const st=x.statut;
+ return `<div class="fm" style="animation-delay:${Math.min(i,12)*25}ms">${rang?`<span class="rg">${rang}</span>`:""}<div class="af" onclick="ouvrirT(${x.tmdb})">${x.affiche?`<img loading="lazy" src="${esc(x.affiche)}" alt="">`:""}</div>
+ <div class="co"><div class="etoile"><i>★</i>${noteT(x)}</div><div class="t">${esc(x.titre)}</div><div class="m">${esc(infoT(x))}</div>${st?`<div class="stf">${LIB_T[st]||esc(st)}</div>`:""}</div></div>`}
+function ligneT(x){return `<div class="rw" onclick="ouvrirT(${x.tmdb})"><div class="mi" style="width:46px;height:69px">${x.affiche?`<img loading="lazy" src="${esc(x.affiche)}" alt="">`:""}</div>
+ <div class="tx"><b>${esc(x.titre)}</b><span>★ ${noteT(x)} · ${esc(infoT(x))}</span></div><div class="st">${LIB_T[x.statut]||esc(x.statut)}</div></div>`}
+function rendreSeries(){const d=SER,z=document.getElementById("zT"),LIBR=d.series.filter(x=>!x.statut),DEM=d.series.filter(x=>x.statut);
+ document.querySelectorAll("[data-st]").forEach(b=>b.classList.toggle("on",b.dataset.st===ST));
+ const bP=document.getElementById("nTP"),bD=document.getElementById("nTD");bP.textContent=LIBR.length;bP.hidden=!LIBR.length;bD.textContent=DEM.length;bD.hidden=!DEM.length;
+ document.getElementById("sousT").textContent=`D'après les ${d.possedees} séries de ta bibliothèque · calcul du ${d.calcul}`+(d.calcul_erreur?" · ⚠ "+d.calcul_erreur:"");
+ document.getElementById("teteT").innerHTML=ST==="d"?"":`<div class="films-actions"><button class="btn ghost" onclick="rechargerT(this)" ${d.recharge?"disabled":""}>${d.recharge?"Recalcul en cours…":"🔄 Recharger"}</button><span>Une série demandée part dans Sonarr tout de suite (${({firstSeason:"première saison",all:"toutes les saisons",pilot:"premier épisode",future:"nouveaux épisodes"})[(RG&&RG.valeurs.series_surveiller)||"firstSeason"]||""}).</span></div>`;
+ let i=0;
+ if(ST==="d"){z.innerHTML=DEM.length?`<div class="lst">${DEM.map(ligneT).join("")}</div>`:`<div class="vide">Aucune série demandée pour l'instant.</div>`;return}
+ if(!LIBR.length){z.innerHTML=`<div class="vide">Plus aucune proposition. Utilise « Recharger » pour en obtenir de nouvelles.</div>`;return}
+ const top=[...LIBR].sort((a,b)=>b.score-a.score).slice(0,10),vus=new Set(top.map(x=>x.tmdb)),grp={};
+ for(const x of LIBR)if(!vus.has(x.tmdb)){const k=(x.parce_que||[])[0]||"";(grp[k]=grp[k]||[]).push(x)}
+ let h=`<div class="sec-f"><h2>Top 10 pour toi</h2></div><div class="rail top">${top.map((x,k)=>carteT(x,i++,k+1)).join("")}</div>`;const reste=[];
+ for(const [k,xs] of Object.entries(grp).sort((a,b)=>b[1].length-a[1].length)){if(k&&xs.length>=2)h+=`<div class="sec-f"><h2>Parce que tu regardes ${esc(k)}</h2><span>${xs.length}</span></div><div class="rail">${xs.map(x=>carteT(x,i++)).join("")}</div>`;else reste.push(...xs)}
+ if(reste.length)h+=`<div class="sec-f"><h2>D'autres idées</h2><span>${reste.length}</span></div><div class="rail">${reste.map(x=>carteT(x,i++)).join("")}</div>`;
+ z.innerHTML=h}
+function ouvrirT(t){const x=SER.series.find(s=>s.tmdb===t);if(!x)return;const libre=!x.statut;
+ document.getElementById("fiche").innerHTML=`<div class="fiche-f">${x.affiche?`<img src="${esc(x.affiche)}" alt="">`:""}<div style="min-width:0"><h2 style="margin-top:0">${esc(x.titre)}</h2>
+ <div class="sous">${x.titre_original&&x.titre_original!==x.titre?esc(x.titre_original)+" · ":""}${esc(infoT(x))}</div>
+ <div class="etoile" style="font-size:18px;margin-top:8px"><i>★</i>${noteT(x)}<span class="sous" style="font-weight:400">/10${x.votes?" · "+x.votes+" votes TMDB":""}</span></div>
+ ${x.statut?`<div style="color:var(--accent);font-weight:700;margin-top:6px">${LIB_T[x.statut]||esc(x.statut)}</div>`:""}</div></div>
+ <div class="genres">${(x.genres||[]).map(g=>`<span>${esc(g)}</span>`).join("")}</div>
+ <p style="color:#ddd;font-size:14px;line-height:1.5">${esc(x.resume||"")}</p>
+ ${(x.parce_que||[]).length?`<div class="raison">Parce que tu regardes ${x.parce_que.map(esc).join(", ")}</div>`:""}
+ <div class="acts2">${libre?`<button class="btn prim" onclick="actT('demander',${x.tmdb},this)">+ Demander à Sonarr</button><button class="btn ghost" onclick="actT('refuser',${x.tmdb},this)">Pas intéressé</button>`
+  :`<span></span><a class="btn ghost" target="_blank" rel="noopener" href="https://www.themoviedb.org/tv/${x.tmdb}">Fiche TMDB</a>`}</div>`;
+ document.getElementById("voile").classList.add("on")}
+async function actT(a,t,b){if(b)b.disabled=true;
+ try{const r=await fetch("api/series/"+a,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({tmdb:t})});const j=await r.json();
+  toast(r.ok&&a==="demander"?"Série ajoutée à Sonarr":j.message||"Demande refusée")}catch(e){toast("Demande impossible")}
+ fermer();chargerSeries(true)}
+async function rechargerT(b,sans){if(!sans&&!confirm("Recalculer les propositions de séries ?"))return;if(b)b.disabled=true;
+ try{const j=await (await fetch("api/series/recharger",{method:"POST"})).json();toast(j.message||"Recalcul demandé")}catch(e){toast("Demande impossible")}
+ setTimeout(()=>chargerSeries(true),1500)}
 
 /* ---------- liste de souhaits ---------- */
 const LIB_S={...LIB,"possede":"✓ Déjà possédé","demandé":"Demandé · en attente","disponible":"✓ Disponible","retiré":"Retiré"};
@@ -1885,14 +2246,15 @@ setInterval(()=>{if(V!=="S")return;if(SO==="l")chargerListe();else if(etape==="d
 majCompteur();
 
 /* ---------- réglages ---------- */
-let RG=null,OPT={};
-const CLE_DE={plex:"plex_token",jellyfin:"jellyfin_cle",lidarr:"lidarr_cle",prowlarr:"prowlarr_cle",radarr:"radarr_cle"};
+let RG=null,OPT={},RG_PROTEGE=null;
+const CLE_DE={plex:"plex_token",jellyfin:"jellyfin_cle",lidarr:"lidarr_cle",prowlarr:"prowlarr_cle",radarr:"radarr_cle",sonarr:"sonarr_cle",tmdb:"tmdb_cle"};
 const VIDE={profil_qualite:"— teste la connexion pour choisir —",profil_meta:"— teste la connexion pour choisir —",racine:"— teste la connexion pour choisir —",
  profil_films:"— teste la connexion pour choisir —",profil_meta_tout:"Comme le profil des albums",jellyfin_utilisateur:"Tous les utilisateurs",
  films_dossier:"— teste la connexion pour choisir —",films_dossier_animation:"Le même dossier"};
 const FACULTATIF=new Set(["profil_meta_tout","jellyfin_utilisateur","films_dossier_animation"]);
-function majOnglets(){if(!RG)return;document.getElementById("tF").hidden=!RG.films;if(V==="F"&&!RG.films)vue("D")}
-async function initReglages(){try{RG=await (await fetch("api/reglages")).json();majOnglets();if(!RG.complet)vue("R")}catch(e){}}
+function majOnglets(){if(!RG)return;document.getElementById("tF").hidden=!RG.films;document.getElementById("tT").hidden=!RG.series;
+ if((V==="F"&&!RG.films)||(V==="T"&&!RG.series))vue("D")}
+async function initReglages(){try{RG=await (await fetch("api/reglages")).json();RG_PROTEGE=RG.valeurs.acces_protege;majOnglets();if(!RG.complet)vue("R")}catch(e){}}
 async function chargerReglages(){const z=document.getElementById("zR");
  try{RG=await (await fetch("api/reglages")).json();majOnglets();rendreReglages()}
  catch(e){z.innerHTML=`<div class="vide">Connexion impossible<br><br><button class="btn ghost" onclick="chargerReglages()">Réessayer</button></div>`}}
@@ -1906,7 +2268,8 @@ function optsDe(k,cur){const L=OPT.lidarr,Ra=OPT.radarr,J=OPT.jellyfin;let o=nul
  if(k==="profil_films"&&Ra)o=Ra.profils.map(x=>({v:x.id,t:x.nom}));
  if(k==="jellyfin_utilisateur"&&J)o=J.utilisateurs.map(x=>({v:x,t:x}));
  if((k==="films_dossier"||k==="films_dossier_animation")&&Ra)o=(Ra.dossiers||[]).map(x=>({v:x,t:x}));
- if(!o)o=cur?[{v:cur,t:/^(racine|jellyfin_utilisateur|films_dossier)/.test(k)?cur:`n° ${cur} (enregistré)`}]:[];
+ const So=OPT.sonarr;if(k==="profil_series"&&So)o=So.profils.map(x=>({v:x.id,t:x.nom}));if(k==="series_dossier"&&So)o=(So.dossiers||[]).map(x=>({v:x,t:x}));
+ if(!o)o=cur?[{v:cur,t:/^(racine|jellyfin_utilisateur|films_dossier|series_dossier)/.test(k)?cur:`n° ${cur} (enregistré)`}]:[];
  return o}
 function optionsHTML(k,cur){cur=String(cur??"");const o=optsDe(k,cur);
  return (k in VIDE?`<option value="">${esc(VIDE[k])}</option>`:"")+o.map(x=>`<option value="${esc(x.v)}"${String(x.v)===cur?" selected":""}>${esc(x.t)}</option>`).join("")}
@@ -1958,32 +2321,61 @@ function rendreReglages(){const v=RG.valeurs,j=v.serveur==="jellyfin",P={"1month
   +inp("films_min_libre_go","Espace libre minimum (Go)","","number")
   +inp("films_chemin_nas","Dossier qui doit répondre (facultatif)","Chemin DANS le conteneur, par ex. un dossier du NAS : en pause s'il ne répond pas")+`</details>`
   +`<small class="reg-note">Tes listes personnelles (franchises suivies, rubriques à thème, films exclus…) : fichier films/listes.json dans le dossier de données, créé au premier calcul.</small>`);
- h+=bloc("Avancé","",`<label class="champ"><span>Écoutes prises en compte</span><select data-k="periode">${Object.entries(P).map(([k,t])=>`<option value="${k}"${v.periode===k?" selected":""}>${t}</option>`).join("")}</select></label>`
+ const SV={firstSeason:"La première saison",all:"Toutes les saisons",pilot:"Seulement le premier épisode",future:"Seulement les nouveaux épisodes"};
+ h+=bloc("Séries <em>facultatif</em>","Fait apparaître l'onglet Séries : des séries proches de celles que tu regardes, ajoutées à Sonarr en un geste.",
+  inp("tmdb_cle","Clé TMDB","Gratuite : crée un compte sur themoviedb.org → Paramètres → API. La « clé d'API » ou le « jeton d'accès en lecture » conviennent.")
+  +`<div class="reg-test"><button class="btn ghost" type="button" onclick="tester('tmdb',this)">Tester la clé</button><span id="res_tmdb"></span></div>`
+  +inp("sonarr_url","Adresse de Sonarr","Ex. http://192.168.1.10:8989")+inp("sonarr_cle","Clé API","Sonarr → Settings → General → API Key")+btnTest("sonarr")
+  +sel("profil_series","Profil de qualité des séries")+sel("series_dossier","Dossier des séries")
+  +`<label class="champ"><span>À télécharger pour une nouvelle série</span><select data-k="series_surveiller">${Object.entries(SV).map(([k,t])=>`<option value="${k}"${(v.series_surveiller||"firstSeason")===k?" selected":""}>${t}</option>`).join("")}</select><small>« La première saison » permet d'essayer sans remplir le disque.</small></label>`
+  +inp("series_nombre","Nombre de propositions","","number"));
+ const EV=String(v.notif_evenements||"").split(","),evt=(k,t)=>`<label class="ix"><span>${t}</span><input type="checkbox" data-ev="${k}"${EV.includes(k)?" checked":""}></label>`;
+ h+=bloc("Notifications <em>facultatif</em>","Reçois un message quand quelque chose arrive.",
+  inp("notif_ntfy","ntfy : adresse du sujet","Ex. https://ntfy.sh/mon-sujet-secret (ou ton propre serveur ntfy)")+inp("notif_ntfy_jeton","ntfy : jeton d'accès","Seulement si ton serveur ntfy est protégé")
+  +inp("notif_discord","Discord : adresse du webhook","Salon → Modifier → Intégrations → Webhooks")
+  +inp("notif_telegram_jeton","Telegram : jeton du bot","Donné par @BotFather")+inp("notif_telegram_chat","Telegram : identifiant de la conversation","Ex. 123456789")
+  +`<div class="champ"><span>Me prévenir quand</span>${evt("album","un album demandé est disponible")}${evt("introuvable","un album est introuvable")}${evt("film","un film proposé est arrivé")}${evt("serie","une série demandée a ses premiers épisodes")}</div>`
+  +`<div class="reg-test"><button class="btn ghost" type="button" onclick="testerNotif(this)">Envoyer un test</button><span id="res_notif"></span></div><small>Le test utilise les réglages enregistrés : appuie d'abord sur « Enregistrer ».</small>`);
+ h+=bloc("Accès","Protège Découverte si elle est visible ailleurs que chez toi.",
+  inp("mot_de_passe","Mot de passe","Au moins 8 caractères. Laisse vide pour ne rien changer"+(v.acces_protege?" · <a href='#' onclick='deconnexion();return false'>Se déconnecter</a>":""))
+  +inp("auth_entete","Connexion par un proxy (facultatif)","Nom de l'en-tête envoyé par Authelia, Authentik… (ex. Remote-User). À n'utiliser que si Découverte n'est joignable QUE par ce proxy.")
+  +`<div class="champ"><span>Clé API pour tes scripts</span><div class="reg-test"><button class="btn ghost" type="button" onclick="nouvelleCle(this)">${RG.definis.cle_api?"Remplacer la clé":"Créer une clé"}</button><span id="cleApi"></span></div><small>À envoyer dans l'en-tête X-Api-Key. Elle n'est affichée qu'une fois.</small></div>`
+  +(RG.definis.mot_de_passe?`<label class="champ"><span><input type="checkbox" id="sansMdp"> Supprimer le mot de passe</span></label>`:""));
+ h+=bloc("Avancé","",`<label class="champ"><span>Langue · Language</span><select data-k="langue"><option value="fr"${(v.langue||LANGUE)==="fr"?" selected":""}>Français</option><option value="en"${(v.langue||LANGUE)==="en"?" selected":""}>English</option></select></label>`+`<label class="champ"><span>Écoutes prises en compte</span><select data-k="periode">${Object.entries(P).map(([k,t])=>`<option value="${k}"${v.periode===k?" selected":""}>${t}</option>`).join("")}</select></label>`
   +inp("affiches","Albums affichés chaque jour","","number")+inp("reserve","Albums gardés en réserve","","number")+inp("heure_recalcul_utc","Heure du calcul de nuit (UTC)","De 0 à 23","number"));
  h+=`<div class="reg-fin"><button class="btn prim" onclick="enregistrer(this)">Enregistrer</button><span id="msgR"></span></div>
-  <p class="reg-note">Les clés restent sur ton serveur : la page ne les réaffiche jamais. Découverte n'a pas de mot de passe : ne l'ouvre pas sur Internet sans protection (VPN, ou mot de passe devant). Version ${esc(RG.version)}.</p>`;
+  <p class="reg-note">Les clés restent sur ton serveur : la page ne les réaffiche jamais. Si Découverte est visible hors de chez toi, mets un mot de passe (bloc « Accès ») ou passe par un VPN. Version ${esc(RG.version)}.</p>`;
  document.getElementById("zR").innerHTML=h}
 function valeursForm(){const v={};document.querySelectorAll("#zR [data-k]").forEach(e=>{if(e.type==="radio"){if(e.checked)v[e.dataset.k]=e.value}else v[e.dataset.k]=e.value.trim()});
  const ex=[],pr=[];document.querySelectorAll("#zR [data-ix]").forEach(e=>{if(e.value==="x")ex.push(e.dataset.ix);if(e.value==="p")pr.push(e.dataset.ix)});
  v.indexeurs_exclus=ex.join(",");v.indexeurs_preferes=pr.join(",");
+ if(document.querySelector("#zR [data-ev]"))v.notif_evenements=[...document.querySelectorAll("#zR [data-ev]")].filter(e=>e.checked).map(e=>e.dataset.ev).join(",");
  if(document.querySelector("#zR [data-bib]"))v.films_bibliotheques=[...document.querySelectorAll("#zR [data-bib]")].filter(e=>e.checked).map(e=>e.dataset.bib).join(",");
  return v}
+async function testerNotif(b){const r=document.getElementById("res_notif");b.disabled=true;r.className="";r.textContent="Envoi…";
+ try{const j=await (await fetch("api/notifications/tester",{method:"POST"})).json();r.className=j.ok?"rg-ok":"rg-ko";r.textContent=j.message}
+ catch(e){r.className="rg-ko";r.textContent="✕ Envoi impossible"}b.disabled=false}
+async function nouvelleCle(b){if(RG.definis.cle_api&&!confirm("Remplacer la clé ? L'ancienne ne marchera plus."))return;
+ const j=await (await fetch("api/reglages/cle-api",{method:"POST"})).json();RG.definis.cle_api=true;b.textContent="Remplacer la clé";
+ const e=document.getElementById("cleApi");e.className="rg-ok";e.textContent=j.cle;e.style.userSelect="all";e.style.wordBreak="break-all"}
+async function deconnexion(){await fetch("deconnexion",{method:"POST"});location.reload()}
 async function tester(s,b){const v=valeursForm(),r=document.getElementById("res_"+s);b.disabled=true;r.className="";r.textContent="Test en cours…";
  try{const j=await (await fetch("api/reglages/tester",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({service:s,url:v[s+"_url"],cle:v[CLE_DE[s]]})})).json();
   r.className=j.ok?"rg-ok":"rg-ko";r.textContent=(j.ok?"✓ ":"✕ ")+j.message;
   if(j.ok){OPT[s]=j;
    if(s==="lidarr")["profil_qualite","profil_meta","profil_meta_tout","racine"].forEach(remplir);
-   if(s==="radarr")["profil_films","films_dossier","films_dossier_animation"].forEach(remplir);if(s==="jellyfin")remplir("jellyfin_utilisateur");
+   if(s==="radarr")["profil_films","films_dossier","films_dossier_animation"].forEach(remplir);if(s==="sonarr")["profil_series","series_dossier"].forEach(remplir);if(s==="jellyfin")remplir("jellyfin_utilisateur");
    if((s==="plex"||s==="jellyfin")&&document.getElementById("bibs"))document.getElementById("bibs").innerHTML=lignesBibs();
    if(s==="prowlarr")document.getElementById("ixs").innerHTML=lignesIx()}}
  catch(e){r.className="rg-ko";r.textContent="✕ Connexion impossible"}b.disabled=false}
 async function enregistrer(b){b.disabled=true;const m=()=>document.getElementById("msgR");
- try{const j=await (await fetch("api/reglages",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({valeurs:valeursForm()})})).json();
+ try{const j=await (await fetch("api/reglages",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({valeurs:valeursForm(),effacer:(document.getElementById("sansMdp")||{}).checked?["mot_de_passe"]:[]})})).json();
   if(!j.ok){m().className="rg-ko";m().textContent="✕ "+j.message;b.disabled=false;return}
   const avant=RG.complet;RG=j;majOnglets();rendreReglages();
   m().className=j.complet?"rg-ok":"rg-ko";
   m().textContent=j.complet?(avant?"✓ Réglages enregistrés":"✓ C'est prêt ! Le premier calcul des suggestions démarre (quelques minutes)."):"Enregistré. Il manque encore : "+j.manque.join(", ");
-  if(j.complet&&!avant)charger();toast("Réglages enregistrés")}
+  if((j.valeurs.langue||"fr")!==LANGUE){setTimeout(()=>location.reload(),900)}
+  if(j.complet&&!avant)charger();toast("Réglages enregistrés");if(j.valeurs.acces_protege&&!RG_PROTEGE)setTimeout(()=>location.reload(),1200);RG_PROTEGE=j.valeurs.acces_protege}
  catch(e){m().className="rg-ko";m().textContent="✕ Enregistrement impossible";b.disabled=false}}
 initReglages();
 </script></body></html>"""
@@ -1993,19 +2385,81 @@ class Gestion(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
-    def envoyer(self, code, corps, type_="application/json; charset=utf-8"):
+    def envoyer(self, code, corps, type_="application/json; charset=utf-8", entetes=()):
         b = corps.encode() if isinstance(corps, str) else corps
         self.send_response(code)
         self.send_header("Content-Type", type_)
         self.send_header("Content-Length", str(len(b)))
-        self.send_header("Cache-Control", "no-store")
+        if not any(k == "Cache-Control" for k, _ in entetes):
+            self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "same-origin")
+        for k, v in entetes:
+            self.send_header(k, v)
         self.end_headers()
         self.wfile.write(b)
 
+    PUBLIC = ("/sante", "/connexion", "/manifest.webmanifest", "/sw.js", "/icone-180.png", "/icone-192.png", "/icone-512.png")
+
+    def cookie(self, nom):
+        for morceau in (self.headers.get("Cookie") or "").split(";"):
+            k, _, v = morceau.strip().partition("=")
+            if k == nom:
+                return v
+        return ""
+
+    def autorise(self):
+        """Accès libre si aucune protection n'est réglée ; sinon session valide, en-tête du proxy de confiance ou clé API."""
+        if not acces_protege():
+            return True
+        if REG.get("auth_entete") and self.headers.get(REG["auth_entete"]):
+            return True
+        cle = self.headers.get("X-Api-Key") or ""
+        if cle and REG.get("cle_api") and hmac.compare_digest(cle, REG["cle_api"]):
+            return True
+        return bool(REG.get("mot_de_passe")) and session_valide(self.cookie("decouverte_session"))
+
+    def refuser(self, p):
+        if p.startswith("/api/"):
+            return self.envoyer(401, '{"erreur": "connexion requise"}')
+        if not REG.get("mot_de_passe"):              # protection par proxy seulement, en-tête absent
+            return self.envoyer(401, "Connexion requise : passe par ton proxy d'authentification.", "text/plain; charset=utf-8")
+        return self.envoyer(200, PAGE_CONNEXION.replace("__ERREUR__", ""), "text/html; charset=utf-8")
+
+    def connexion(self):
+        ip = self.headers.get("X-Forwarded-For", self.client_address[0]).split(",")[0].strip()
+        _essais[ip] = [t for t in _essais[ip] if time.time() - t < 600]
+        n = int(self.headers.get("Content-Length") or 0)
+        mdp = (urllib.parse.parse_qs(self.rfile.read(min(n, 4096)).decode(errors="replace")).get("mdp") or [""])[0]
+        if len(_essais[ip]) >= 10:
+            return self.envoyer(429, PAGE_CONNEXION.replace("__ERREUR__", "Trop d'essais : réessaie dans quelques minutes"), "text/html; charset=utf-8")
+        if not mdp_correct(mdp):
+            _essais[ip].append(time.time())
+            time.sleep(1)
+            log("connexion refusée depuis", ip)
+            return self.envoyer(401, PAGE_CONNEXION.replace("__ERREUR__", "Mot de passe incorrect"), "text/html; charset=utf-8")
+        _essais.pop(ip, None)
+        sur = "; Secure" if self.headers.get("X-Forwarded-Proto") == "https" else ""
+        self.send_response(303)
+        self.send_header("Location", "./")
+        self.send_header("Set-Cookie", f"decouverte_session={jeton_session()}; Max-Age={SESSION_J * 86400}; Path=/; HttpOnly; SameSite=Lax{sur}")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def do_GET(self):
         p = urllib.parse.urlparse(self.path).path
+        if p not in self.PUBLIC and not self.autorise():
+            return self.refuser(p)
+        if p == "/connexion":
+            return self.envoyer(303, "", entetes=(("Location", "./"),))
+        if p == "/manifest.webmanifest":
+            return self.envoyer(200, MANIFESTE, "application/manifest+json; charset=utf-8")
+        if p == "/sw.js":
+            return self.envoyer(200, SERVICE_WORKER, "text/javascript; charset=utf-8")
+        if p in ("/icone-180.png", "/icone-192.png", "/icone-512.png"):
+            return self.envoyer(200, icone_png(int(p[7:10])), "image/png", entetes=(("Cache-Control", "public, max-age=604800"),))
         if p in ("/", "/index.html"):
-            return self.envoyer(200, PAGE, "text/html; charset=utf-8")
+            return self.envoyer(200, PAGE.replace("__I18N__", page_langue()), "text/html; charset=utf-8")
         if p == "/api/reco":
             cartes, demandes = cartes_avec_statut()
             return self.envoyer(200, json.dumps({"etat": etat, "cartes": cartes, "demandes": demandes, "periode": PERIODE}, ensure_ascii=False))
@@ -2025,6 +2479,19 @@ class Gestion(BaseHTTPRequestHandler):
             return self.envoyer(200, json.dumps(chercher_artistes(q[:80]), ensure_ascii=False))
         if p == "/api/reglages":
             return self.envoyer(200, json.dumps(etat_reglages(), ensure_ascii=False))
+        if p == "/api/series":
+            if not series_actives():
+                return self.envoyer(404, "Onglet Séries non configuré", "text/plain; charset=utf-8")
+            if not os.path.exists(SERIES_FICHIER):
+                if series.etat["en_cours"]:
+                    return self.envoyer(503, "Premier calcul des propositions en cours (quelques minutes)…", "text/plain; charset=utf-8")
+                return self.envoyer(404, "Aucune proposition pour l'instant" + (f" (erreur : {series.etat['erreur']})" if series.etat["erreur"] else "")
+                                    + ". Utilise « Recharger ».", "text/plain; charset=utf-8")
+            try:
+                return self.envoyer(200, json.dumps(series_propositions(), ensure_ascii=False))
+            except Exception as e:
+                log("séries : lecture", e)
+                return self.envoyer(502, "Sonarr ne répond pas, réessaie dans une minute", "text/plain; charset=utf-8")
         if p == "/api/films":
             if not films_actifs():
                 return self.envoyer(404, "Onglet Films non configuré (Radarr, dans les réglages)", "text/plain; charset=utf-8")
@@ -2075,6 +2542,12 @@ class Gestion(BaseHTTPRequestHandler):
 
     def do_POST(self):
         p = urllib.parse.urlparse(self.path).path
+        if p == "/connexion":
+            return self.connexion()
+        if not self.autorise():
+            return self.refuser(p)
+        if p == "/deconnexion":
+            return self.envoyer(200, '{"ok": true}', entetes=(("Set-Cookie", "decouverte_session=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax"),))
         n = int(self.headers.get("Content-Length") or 0)
         try:
             corps = json.loads(self.rfile.read(n) or b"{}")
@@ -2092,9 +2565,41 @@ class Gestion(BaseHTTPRequestHandler):
             if avant and not manquants() and not etat["en_cours"]:      # vient d'être complété : premier calcul
                 threading.Thread(target=calculer, daemon=True).start()
             return self.envoyer(200, json.dumps({"ok": True, **etat_reglages()}, ensure_ascii=False))
+        if p == "/api/reglages/cle-api":           # génère une nouvelle clé API (affichée une seule fois)
+            cle = secrets.token_urlsafe(24)
+            with verrou_db, db() as c:
+                c.execute("INSERT OR REPLACE INTO reglages VALUES ('cle_api', ?)", (cle,))
+            appliquer_reglages()
+            return self.envoyer(200, json.dumps({"ok": True, "cle": cle}))
+        if p == "/api/notifications/tester":
+            if not canaux_notif():
+                return self.envoyer(200, json.dumps({"ok": False, "message": "Aucun canal enregistré"}, ensure_ascii=False))
+            r = _envoyer_notif("Découverte", T("Notification de test ✓", "Test notification ✓"))
+            return self.envoyer(200, json.dumps({"ok": all(v == "ok" for v in r.values()),
+                                                  "message": " · ".join(f"{k} : {'✓' if v == 'ok' else '✕ ' + v}" for k, v in r.items())}, ensure_ascii=False))
         if p == "/api/reglages/tester":
             r = tester_service(str(corps.get("service", "")), corps.get("url"), str(corps.get("cle") or "").strip())
             return self.envoyer(200, json.dumps(r, ensure_ascii=False))
+        if p.startswith("/api/series/"):
+            if not series_actives():
+                return self.envoyer(400, json.dumps({"ok": False, "message": "Onglet Séries non configuré"}, ensure_ascii=False))
+            if p == "/api/series/recharger":
+                en_fond(series.recalculer)
+                return self.envoyer(200, json.dumps({"ok": True, "message": "Recalcul demandé : nouvelles propositions dans quelques minutes"}, ensure_ascii=False))
+            try:
+                t = int(corps.get("tmdb", 0))
+            except (TypeError, ValueError):
+                t = 0
+            if p == "/api/series/refuser":
+                series.ecarter(t)
+                return self.envoyer(200, json.dumps({"ok": True, "message": "D'accord, on ne la proposera plus"}, ensure_ascii=False))
+            if p == "/api/series/demander":
+                try:
+                    code, msg = demander_serie(t)
+                except Exception as e:
+                    log("séries : demande", e)
+                    code, msg = 502, "Sonarr n'a pas accepté la demande, réessaie dans une minute"
+                return self.envoyer(code, json.dumps({"ok": code == 200, "message": msg}, ensure_ascii=False))
         if p == "/api/films/recharger":
             if not films_actifs():
                 return self.envoyer(400, json.dumps({"ok": False, "message": "Onglet Films non configuré"}, ensure_ascii=False))
@@ -2165,6 +2670,11 @@ def main():
     os.makedirs(os.path.dirname(DB), exist_ok=True)
     init_db()
     migrer_db()
+    if "--reinitialiser-acces" in sys.argv:           # secours : mot de passe oublié ou proxy mal réglé
+        with verrou_db, db() as c:
+            c.execute("DELETE FROM reglages WHERE cle IN ('mot_de_passe', 'auth_entete')")
+        print("Accès réinitialisé : plus de mot de passe ni d'en-tête de proxy. Redémarre le conteneur.")
+        return
     appliquer_reglages()
     if manquants():
         log("à régler dans la page « Réglages » : " + ", ".join(manquants()))

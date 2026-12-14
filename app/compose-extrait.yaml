@@ -1,29 +1,17 @@
-# Exemple de service à ajouter dans un docker-compose.yaml.
-# Le dossier ./decouverte contient les fichiers du dossier app/ de ce dépôt (app.py, films.py, notes_albums.py).
-# Adapter les chemins de gauche (côté hôte) à votre installation.
+# Service à ajouter dans un docker-compose.yaml. Tout se règle ensuite dans la page « Réglages ».
 services:
   decouverte:
-    image: python:3.13-alpine
+    image: ghcr.io/demrora/d-couverte:latest
     container_name: decouverte
-    command: ["python3", "-u", "/app/app.py"]
     user: "1000:1000"
-    env_file:                                   # facultatif : tout se règle dans la page « Réglages »
-      - path: ./decouverte/.env
-        required: false
     environment:
       - TZ=Europe/Paris                         # votre fuseau horaire
-      - DB=/data/decouverte.db
     volumes:
-      - ./decouverte:/app:ro                     # le code
       - ./config/decouverte:/data                # base, réglages, caches, listes personnelles
       - /chemin/vers/Musique:/musique:ro         # facultatif : bibliothèque musicale (lecture seule)
       # - /chemin/vers/telechargements:/telechargements:ro   # facultatif : espace libre surveillé (onglet Films)
+    # env_file: ./decouverte.env                 # facultatif : valeurs de départ (voir env.exemple)
     ports:
       - "8689:8689"
     mem_limit: 512m
-    healthcheck:
-      test: wget -q --spider http://127.0.0.1:8689/sante || exit 1
-      interval: 60s
-      timeout: 5s
-      retries: 3
     restart: unless-stopped

@@ -1,25 +1,33 @@
 # Découverte
 
-Application web auto-hébergée (une seule page, pensée pour iPhone) qui **propose de la musique et des films à ajouter
-à une bibliothèque Plex ou Jellyfin**, puis les **fait télécharger automatiquement** par Lidarr (musique) et Radarr (films).
+*[English version](README.en.md)*
 
-Pour qui ? Toute personne qui a un homelab avec la suite *arr (Lidarr, Prowlarr, Radarr) et Plex ou Jellyfin.
+Application web auto-hébergée (une seule page, pensée pour le téléphone) qui **propose de la musique, des films et des
+séries à ajouter à une bibliothèque Plex ou Jellyfin**, puis les **fait télécharger automatiquement** par Lidarr
+(musique), Radarr (films) et Sonarr (séries).
+
+Pour qui ? Toute personne qui a un homelab avec la suite *arr et Plex ou Jellyfin.
 Tout se règle depuis la page **Réglages** (⚙) : aucun fichier à modifier.
 
-- **Python standard uniquement** : aucune dépendance à installer.
-- Un seul fichier pour l'application (`app/app.py`), une base SQLite, un conteneur de 256 Mo.
+- **Python standard uniquement** : aucune dépendance, une image Docker légère (amd64 et arm64).
+- Une base SQLite, un conteneur de moins de 512 Mo de mémoire.
+- En **français** ou en **anglais** (langue du navigateur, ou à choisir dans les réglages).
+- S'**installe sur l'écran d'accueil** du téléphone comme une application (Safari : Partager → « Sur l'écran d'accueil »).
 
 <!-- Captures d'écran : déposer les images dans docs/ puis décommenter
-![Découverte](docs/musique.png) ![Liste de souhaits](docs/souhaits.png) ![Films](docs/films.png)
+![Découverte](docs/musique.png) ![Liste de souhaits](docs/souhaits.png) ![Films](docs/films.png) ![Séries](docs/series.png)
 -->
 
-## Les trois onglets
+## Les onglets
 
 | Onglet | Rôle |
 |---|---|
 | **Découverte** | Albums proposés d'après ce que vous écoutez réellement dans Plex ou Jellyfin |
 | **Liste de souhaits** | Recherche par artiste, album ou titre de morceau, puis demande de l'album |
-| **Films** | Propositions pour faire grandir la bibliothèque de films (objectif réglable) |
+| **Films** *(facultatif)* | Propositions pour faire grandir la bibliothèque de films (objectif réglable), via Radarr |
+| **Séries** *(facultatif)* | Séries proches de celles que vous regardez, ajoutées à Sonarr en un geste |
+
+Les onglets Films et Séries n'apparaissent que lorsqu'ils sont réglés.
 
 ## Comment sont choisis les albums
 
@@ -72,6 +80,24 @@ Le fichier `films/listes.json` du dossier de données (`/data`) est créé vide 
 franchises suivies, des rubriques à thème, des films ajoutés ou exclus à la main : voir
 [`app/exemples/listes.exemple.json`](app/exemples/listes.exemple.json).
 
+## Séries
+
+L'onglet Séries apparaît quand **Sonarr** et une **clé TMDB** (gratuite : compte sur themoviedb.org → Paramètres → API)
+sont réglés. Les propositions sont recalculées **chaque mardi** (et avec le bouton « Recharger ») par `app/series.py` :
+
+- point de départ : les séries de votre bibliothèque, les plus regardées d'abord ;
+- recommandations de l'API officielle de TMDB, regroupées par « Parce que tu regardes… » ;
+- exclusions : séries déjà possédées, déjà dans Sonarr, ou marquées « Pas intéressé ».
+
+Une série demandée est ajoutée à Sonarr tout de suite. Par défaut, **seule la première saison** est téléchargée
+(réglable : toutes les saisons, premier épisode, nouveaux épisodes).
+
+## Notifications
+
+Facultatif : un message sur **ntfy**, **Discord** ou **Telegram** quand un album demandé est disponible (ou introuvable),
+quand un film proposé arrive, ou quand une série demandée a ses premiers épisodes. Bouton « Envoyer un test » dans les
+réglages.
+
 ## Indice composite des albums (★ /10)
 
 | Source | Licence / accès | Utilisation |
@@ -91,28 +117,46 @@ Pitchfork (facultatif) : télécharger `reviews.csv` du jeu de données sur Hugg
 ## Installation
 
 Prérequis : Docker Compose, **Lidarr**, et **Plex ou Jellyfin** (Emby fonctionne aussi en général).
-Facultatif : **Prowlarr** (vérification de la qualité, recherche de secours), **Radarr** (onglet Films).
+Facultatif : **Prowlarr** (vérification de la qualité, recherche de secours), **Radarr** (onglet Films),
+**Sonarr** + clé TMDB (onglet Séries).
 
-1. Copier les fichiers du dossier `app/` (`app.py`, `films.py`, `notes_albums.py`) sur la machine qui fait tourner
-   Docker, par exemple dans `./decouverte/`.
-2. Ajouter le service de [`app/compose-extrait.yaml`](app/compose-extrait.yaml) à votre `docker-compose.yaml`
-   et adapter les chemins de gauche.
-3. `docker compose up -d decouverte`, puis ouvrir `http://<votre-serveur>:8689`.
+1. Ajouter le service de [`app/compose-extrait.yaml`](app/compose-extrait.yaml) à votre `docker-compose.yaml`
+   (image `ghcr.io/demrora/d-couverte:latest`) et adapter les chemins de gauche.
+2. `docker compose up -d decouverte`, puis ouvrir `http://<votre-serveur>:8689`.
+3. *Sans Docker* : un Python 3 récent suffit (testé avec 3.13) — `DB=./decouverte.db python3 app/app.py`.
 4. La page **Réglages** s'ouvre toute seule au premier lancement :
    - choisir **Plex** ou **Jellyfin**, saisir l'adresse et la clé, puis « Tester la connexion » ;
    - saisir l'adresse et la clé de **Lidarr**, « Tester la connexion » : les menus des profils et du dossier se remplissent ;
    - choisir la **qualité** : « Sans perte uniquement » ou « Toutes qualités » ;
    - facultatif : **Prowlarr** (puis marquer des indexeurs comme « Préféré » ou « Ignoré ») ;
    - facultatif : **Radarr** pour l'onglet Films (profil, dossier, objectif, bibliothèques, file d'attente) ;
+   - facultatif : **Sonarr** et la clé **TMDB** pour l'onglet Séries ;
+   - facultatif : **notifications** et **mot de passe** ;
    - saisir un **contact pour MusicBrainz** (exigé par leur service), puis **Enregistrer**.
-5. Le premier calcul démarre (quelques minutes). Il est ensuite refait chaque nuit.
+4. Le premier calcul démarre (quelques minutes). Il est ensuite refait chaque nuit.
 
 Les réglages sont enregistrés dans la base SQLite (`/data`). Les clés ne sont jamais réaffichées par la page, et une clé
 n'est jamais envoyée à une nouvelle adresse sans être ressaisie. Les variables de [`app/env.exemple`](app/env.exemple)
 restent possibles comme valeurs de départ.
 
-> **Sécurité** : Découverte n'a pas de mot de passe. Gardez-la sur votre réseau local, ou placez-la derrière un VPN ou
-> un proxy avec authentification.
+### Accès et sécurité
+
+Sans mot de passe, Découverte est ouverte à toute personne qui peut joindre la page : gardez-la sur votre réseau local,
+ou réglez une protection dans **Réglages → Accès** :
+
+- **mot de passe** (au moins 8 caractères, enregistré seulement sous forme d'empreinte PBKDF2 ; session de 90 jours,
+  10 essais par 10 minutes au plus) ;
+- ou **connexion par un proxy** (Authelia, Authentik…) : nom de l'en-tête transmis, par ex. `Remote-User`. À n'utiliser
+  que si la page n'est joignable **que** par ce proxy ;
+- **clé API** pour vos scripts : en-tête `X-Api-Key`.
+
+Mot de passe oublié :
+
+```bash
+docker exec decouverte python3 /app/app.py --reinitialiser-acces
+```
+
+puis `docker restart decouverte`.
 
 Pour tester sans rien télécharger : variable `SANS_TACHES=1`.
 
@@ -122,18 +166,22 @@ Pour tester sans rien télécharger : variable `SANS_TACHES=1`.
 |---|---|
 | Plex | jeton « X-Plex-Token » du compte propriétaire ([aide Plex](https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/)) |
 | Jellyfin | Tableau de bord → Clés API → « + » |
-| Lidarr, Prowlarr, Radarr | Settings → General → API Key |
+| Lidarr, Prowlarr, Radarr, Sonarr | Settings → General → API Key |
+| TMDB | themoviedb.org → Paramètres → API (« clé d'API » ou « jeton d'accès en lecture ») |
 
 ## Structure du dépôt
 
 ```
-app/app.py            serveur, page web, suggestions d'albums, réglages
+app/app.py            serveur, page web, suggestions d'albums, réglages, accès, notifications
 app/films.py          onglet Films : propositions et file d'attente des téléchargements
+app/series.py         onglet Séries : propositions (TMDB) et ajout à Sonarr
 app/notes_albums.py   indice composite des albums (Wikidata, Pitchfork)
+app/langues.py        traduction anglaise de la page
 app/exemples/         exemple de listes personnelles
 app/env.exemple       variables facultatives (valeurs de départ des réglages)
 app/compose-extrait.yaml   service Docker Compose
 docs/                 captures d'écran
+Dockerfile            image Docker (publiée par .github/workflows/image.yml)
 ```
 
 Tout est en Python standard : aucune dépendance à installer.
