@@ -9,6 +9,7 @@ etat = {"en_cours": False, "erreur": ""}
 API = os.environ.get("TMDB_API", "https://api.themoviedb.org/3/")   # modifiable pour les tests
 TTL = 30 * 86400                                # une fiche TMDB est relue au bout de 30 jours
 GRAINES = 40                                    # séries possédées utilisées comme point de départ
+ECART_J = 183                                   # « Recharger » : les séries non demandées sont écartées 6 mois
 _verrou = threading.Lock()
 
 
@@ -121,12 +122,13 @@ def ecarter(tmdb_id):
         json.dump(sorted(e), open(os.path.join(CFG["data"], "series-ecartees.json"), "w"))
 
 
-def recalculer():
+def recalculer(recharger=False):
+    """recharger : bouton « Recharger » ; les séries proposées et non demandées sont écartées pendant ECART_J jours."""
     if etat["en_cours"]:
         return
     etat.update(en_cours=True, erreur="")
     try:
-        _recalculer()
+        _recalculer(recharger)
     except Exception as e:
         etat["erreur"] = f"{type(e).__name__} : {e}"[:200]
         log("calcul impossible", etat["erreur"])
@@ -134,12 +136,26 @@ def recalculer():
         etat["en_cours"] = False
 
 
-def _recalculer():
+def _recalculer(recharger=False):
     t0 = time.time()
     mes = possedees()
     a_moi = {s["tmdb"] for s in mes if s["tmdb"]}
     tvdb_a_moi = {s["tvdb"] for s in mes if s["tvdb"]} | {s["tvdbId"] for s in sonarr("series") or []}
-    exclues = a_moi | ecartees()
+    f_deja = os.path.join(CFG["data"], "series-deja-proposees.json")
+    try:
+        deja = {int(k): v for k, v in json.load(open(f_deja, encoding="utf-8")).items()}
+    except Exception:
+        deja = {}
+    if recharger:
+        try:
+            for x in json.load(open(CFG["fichier"], encoding="utf-8"))["series"]:
+                if x["tvdb"] not in tvdb_a_moi:
+                    deja[x["tmdb"]] = time.time()
+        except Exception:
+            pass
+    deja = {k: v for k, v in deja.items() if time.time() - v < ECART_J * 86400}
+    json.dump(deja, open(f_deja, "w", encoding="utf-8"))
+    exclues = a_moi | ecartees() | set(deja)
     # graines : les séries les plus regardées d'abord
     graines = sorted((s for s in mes if s["tmdb"]), key=lambda s: -(s["vus"] or 0))[:GRAINES]
     score, infos, raisons = collections.Counter(), {}, collections.defaultdict(list)

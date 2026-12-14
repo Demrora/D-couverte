@@ -62,7 +62,8 @@ EN_EXACT = {
     "Top 10 pour toi": "Top 10 for you", "+ Demander à Sonarr": "+ Request in Sonarr", "Fiche TMDB": "TMDB page",
     "Série ajoutée à Sonarr": "Show added to Sonarr", "Aucune série demandée pour l'instant.": "No shows requested yet.",
     "Plus aucune proposition. Utilise « Recharger » pour en obtenir de nouvelles.": "No suggestions left. Use “Refresh” to get new ones.",
-    "Recalculer les propositions de séries ?": "Recalculate show suggestions?",
+    "Remplacer les propositions par de nouvelles séries ? Celles affichées seront écartées pendant 6 mois (les séries déjà demandées restent).":
+        "Replace the suggestions with new shows? The ones shown will be set aside for 6 months (shows already requested stay).",
     "Remplacer toutes les propositions par de nouvelles ?\nLes films affichés seront écartés pendant 6 mois (les films déjà demandés restent).":
         "Replace all suggestions with new ones?\nThe movies shown will be set aside for 6 months (movies already requested stay).",
     # réglages
@@ -150,7 +151,11 @@ EN_EXACT = {
     "Bienvenue !": "Welcome!",
     "Pour commencer, remplis au moins ton serveur multimédia, Lidarr et le contact MusicBrainz, puis appuie sur « Enregistrer ». Le bouton « Tester la connexion » vérifie chaque service et remplit les menus.":
         "To start, fill in at least your media server, Lidarr and the MusicBrainz contact, then tap “Save”. The “Test the connection” button checks each service and fills the menus.",
-    "Il manque :": "Missing:", "facultatif": "optional",
+    "Il manque :": "Missing:", "facultatif": "optional", "Pour la musique, il manque :": "For music, still missing:",
+    "Musique pas encore réglée": "Music not set up yet",
+    "Pour commencer, remplis ton serveur multimédia, puis au moins un service : Lidarr et le contact MusicBrainz (musique), Radarr (films) ou Sonarr (séries). Appuie ensuite sur « Enregistrer ». Le bouton « Tester la connexion » vérifie chaque service et remplit les menus.":
+        "To start, fill in your media server, then at least one service: Lidarr and the MusicBrainz contact (music), Radarr (movies) or Sonarr (TV shows). Then tap “Save”. The “Test the connection” button checks each service and fills the menus.",
+    "requête refusée : elle vient d'un autre site": "request refused: it comes from another site",
     # messages du serveur
     "Clé manquante.": "Key missing.", "Clé refusée": "Key refused", "Saisis la clé pour cette nouvelle adresse.": "Enter the key for this new address.",
     "Adresse invalide : elle doit commencer par http:// ou https://": "Invalid address: it must start with http:// or https://",
@@ -203,7 +208,8 @@ EN_MOTIFS = [
     [r"^Une série demandée part dans Sonarr tout de suite \(nouveaux épisodes\)\.", "A requested show goes to Sonarr right away (new episodes)."],
     [r"(\d+) saisons?\b", "$1 season(s)"], [r" · en cours$", " · ongoing"], [r"^en cours$", "ongoing"],
     [r"/10 · indice composite \((\d+) sources?\)", "/10 · composite score ($1 source(s))"],
-    [r"^Enregistré\. Il manque encore : ", "Saved. Still missing: "],
+    [r"^Enregistré\. Il manque encore : ", "Saved. Still missing: "], [r"^\(facultatif\)\. Il manque : ", "(optional). Missing: "],
+    [r"contact MusicBrainz", "MusicBrainz contact"], [r"profils et dossier Lidarr", "Lidarr profiles and folder"],
     [r"^Les clés restent sur ton serveur : la page ne les réaffiche jamais\. Si Découverte est visible hors de chez toi, mets un mot de passe \(bloc « Accès »\) ou passe par un VPN\. Version ",
      "Keys stay on your server: the page never shows them again. If Découverte can be reached from outside your home, set a password (“Access” block) or use a VPN. Version "],
     [r"^Au moins 8 caractères\. Laisse vide pour ne rien changer", "At least 8 characters. Leave empty to change nothing"],

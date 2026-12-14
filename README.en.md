@@ -26,7 +26,8 @@ Everything is set up from the **Settings** page (⚙): no file to edit.
 | **Movies** *(optional)* | Suggestions to grow your movie library (adjustable goal), through Radarr |
 | **TV shows** *(optional)* | Shows similar to the ones you watch, added to Sonarr in one tap |
 
-The Movies and TV shows tabs only appear once they are set up.
+The Movies and TV shows tabs only appear once they are set up. Each part is independent: you can use only movies or
+shows, without Lidarr.
 
 ## How albums are picked
 
@@ -84,7 +85,8 @@ API) are set up. Suggestions are recalculated **every Tuesday** (and with the �
 
 - starting point: the shows in your library, most watched first;
 - recommendations from the official TMDB API, grouped as “Because you watch…”;
-- exclusions: shows you already own, already in Sonarr, or marked “Not interested”.
+- exclusions: shows you already own, already in Sonarr, or marked “Not interested”;
+- **“Refresh”** replaces the suggestions; those that were not requested are set aside for 6 months.
 
 A requested show is added to Sonarr right away. By default **only the first season** is downloaded (adjustable: all
 seasons, first episode, new episodes).
@@ -111,7 +113,8 @@ Ratings are updated **every Sunday** by `app/notes_albums.py`, inside the contai
 
 ## Installation
 
-Requirements: Docker Compose, **Lidarr**, and **Plex or Jellyfin** (Emby usually works too).
+Requirements: Docker Compose, **Plex or Jellyfin** (Emby usually works too), and at least one service: **Lidarr**
+(music), **Radarr** (movies) or **Sonarr** (TV shows).
 Optional: **Prowlarr** (quality check, fallback search), **Radarr** (Movies tab), **Sonarr** + TMDB key (TV shows tab).
 
 1. Add the service from [`app/compose-extrait.yaml`](app/compose-extrait.yaml) to your `docker-compose.yaml`
@@ -137,11 +140,13 @@ starting values (`LANGUE=en` for English).
 Without a password, anyone who can reach the page can use Découverte: keep it on your local network, or set up
 protection in **Settings → Access**:
 
-- a **password** (at least 8 characters, stored only as a PBKDF2 hash; 90-day session, at most 10 attempts per
-  10 minutes);
+- a **password** (at least 8 characters, stored only as a PBKDF2 hash; 90-day session, at most 10 failed attempts per
+  address and 30 in total per 10 minutes, one attempt at a time);
 - or **login through a proxy** (Authelia, Authentik…): name of the forwarded header, e.g. `Remote-User`. Only use this
   if the page can **only** be reached through that proxy;
 - an **API key** for your scripts: `X-Api-Key` header.
+
+Actions sent by another site open in the browser are always refused.
 
 Forgot the password:
 

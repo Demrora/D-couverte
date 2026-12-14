@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import films, langues, notes_albums, series      # modules voisins (même dossier)
 
-VERSION = "3.0"
+VERSION = "3.1"
 # Réglages modifiables dans la page « Réglages » (⚙) : voir REGLAGES et appliquer_reglages() plus bas.
 # Les valeurs ci-dessous ne sont que provisoires, avant la lecture de la base.
 SERVEUR, PLEX_URL, PLEX_TOKEN, JELLYFIN_URL, JELLYFIN_KEY, JELLYFIN_USER, MB_CONTACT = "plex", "", "", "", "", "", ""
@@ -385,7 +385,9 @@ SERVICE_WORKER = "self.addEventListener('install',e=>self.skipWaiting());self.ad
 
 # ------------------------------------------------------------------ accès (mot de passe, proxy de confiance, clé API)
 SESSION_J = 90
-_essais = defaultdict(list)                  # adresse -> horodatages des échecs de connexion
+_essais = defaultdict(list)                  # adresse -> horodatages des échecs de connexion ("*" : toutes adresses)
+_verrou_connexion = threading.Lock()          # un seul essai de mot de passe à la fois : pas d'essais en parallèle
+ESSAIS_MAX, ESSAIS_MAX_TOTAL = 10, 30         # échecs permis en 10 minutes : par adresse, et en tout
 
 
 def empreinte(mdp, sel=None, tours=200_000):
@@ -457,6 +459,10 @@ const p=document.querySelector("p");if(p.textContent)p.textContent=p.textContent
 </body></html>"""
 
 
+def serveur_regle():
+    return bool(JELLYFIN_URL and JELLYFIN_KEY) if SERVEUR == "jellyfin" else bool(PLEX_URL and PLEX_TOKEN)
+
+
 def manquants():
     """Ce qu'il faut encore régler avant de pouvoir calculer et demander des albums."""
     m = []
@@ -475,11 +481,11 @@ def manquants():
 
 
 def series_actives():
-    return bool(SONARR and SONARR_KEY and PROFIL_SERIES and SERIES_DOSSIER and REG.get("tmdb_cle"))
+    return serveur_regle() and bool(SONARR and SONARR_KEY and PROFIL_SERIES and SERIES_DOSSIER and REG.get("tmdb_cle"))
 
 
 def films_actifs():
-    return bool(RADARR and RADARR_KEY and PROFIL_FILMS and FILMS_DOSSIER)
+    return serveur_regle() and bool(RADARR and RADARR_KEY and PROFIL_FILMS and FILMS_DOSSIER)
 
 
 def nom_serveur():
@@ -1641,19 +1647,20 @@ def maj_notes():
 
 def boucle():
     """Toutes les minutes : suivi des albums demandés. Chaque nuit : suggestions. Toutes les 15 min : file d'attente des
-    films. Chaque lundi : propositions de films. Chaque dimanche : notes des albums."""
+    films. Chaque lundi : propositions de films. Chaque mardi : séries. Chaque dimanche : notes des albums.
+    Chaque partie ne dépend que de ses propres réglages : films et séries marchent sans la musique, et inversement."""
     dernier_jour, dernier_films, dernier_notes, derniere_file, dernier_series, derniere_serie_notif = None, None, None, 0, None, 0
     while True:
-        if manquants():                       # pas encore réglé : on attend la page « Réglages »
-            time.sleep(60); continue
-        try:
-            suivre()
-        except Exception as e:
-            log("suivi", e)
+        musique = not manquants()             # musique pas encore réglée : seuls films et séries tournent
         t = time.gmtime()
-        if t.tm_hour == HEURE_RECALCUL_UTC and dernier_jour != t.tm_yday:
-            dernier_jour = t.tm_yday
-            calculer()
+        if musique:
+            try:
+                suivre()
+            except Exception as e:
+                log("suivi", e)
+            if t.tm_hour == HEURE_RECALCUL_UTC and dernier_jour != t.tm_yday:
+                dernier_jour = t.tm_yday
+                calculer()
         if films_actifs():
             if time.time() - derniere_file > 15 * 60:
                 derniere_file = time.time()
@@ -1677,8 +1684,8 @@ def boucle():
             if premier or (t.tm_wday == 1 and t.tm_hour == (HEURE_RECALCUL_UTC + 1) % 24 and dernier_series != t.tm_yday):
                 dernier_series = t.tm_yday
                 en_fond(series.recalculer)
-        if (not os.path.exists(NOTES_FICHIER) and dernier_notes is None) or \
-                (t.tm_wday == 6 and t.tm_hour == (HEURE_RECALCUL_UTC + 2) % 24 and dernier_notes != t.tm_yday):
+        if musique and ((not os.path.exists(NOTES_FICHIER) and dernier_notes is None)
+                        or (t.tm_wday == 6 and t.tm_hour == (HEURE_RECALCUL_UTC + 2) % 24 and dernier_notes != t.tm_yday)):
             dernier_notes = t.tm_yday
             en_fond(maj_notes)
         time.sleep(60)
@@ -2168,7 +2175,7 @@ async function actT(a,t,b){if(b)b.disabled=true;
  try{const r=await fetch("api/series/"+a,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({tmdb:t})});const j=await r.json();
   toast(r.ok&&a==="demander"?"Série ajoutée à Sonarr":j.message||"Demande refusée")}catch(e){toast("Demande impossible")}
  fermer();chargerSeries(true)}
-async function rechargerT(b,sans){if(!sans&&!confirm("Recalculer les propositions de séries ?"))return;if(b)b.disabled=true;
+async function rechargerT(b,sans){if(!sans&&!confirm("Remplacer les propositions par de nouvelles séries ? Celles affichées seront écartées pendant 6 mois (les séries déjà demandées restent)."))return;if(b)b.disabled=true;
  try{const j=await (await fetch("api/series/recharger",{method:"POST"})).json();toast(j.message||"Recalcul demandé")}catch(e){toast("Demande impossible")}
  setTimeout(()=>chargerSeries(true),1500)}
 
@@ -2252,9 +2259,11 @@ const VIDE={profil_qualite:"— teste la connexion pour choisir —",profil_meta
  profil_films:"— teste la connexion pour choisir —",profil_meta_tout:"Comme le profil des albums",jellyfin_utilisateur:"Tous les utilisateurs",
  films_dossier:"— teste la connexion pour choisir —",films_dossier_animation:"Le même dossier"};
 const FACULTATIF=new Set(["profil_meta_tout","jellyfin_utilisateur","films_dossier_animation"]);
-function majOnglets(){if(!RG)return;document.getElementById("tF").hidden=!RG.films;document.getElementById("tT").hidden=!RG.series;
- if((V==="F"&&!RG.films)||(V==="T"&&!RG.series))vue("D")}
-async function initReglages(){try{RG=await (await fetch("api/reglages")).json();RG_PROTEGE=RG.valeurs.acces_protege;majOnglets();if(!RG.complet)vue("R")}catch(e){}}
+function majOnglets(){if(!RG)return;const sansMusique=!RG.complet&&(RG.films||RG.series);
+ document.getElementById("tF").hidden=!RG.films;document.getElementById("tT").hidden=!RG.series;
+ document.getElementById("tD").hidden=sansMusique;document.getElementById("tS").hidden=sansMusique;
+ if((V==="F"&&!RG.films)||(V==="T"&&!RG.series)||(sansMusique&&(V==="D"||V==="S")))vue(RG.films?"F":RG.series?"T":"D")}
+async function initReglages(){try{RG=await (await fetch("api/reglages")).json();RG_PROTEGE=RG.valeurs.acces_protege;majOnglets();if(!RG.complet&&!RG.films&&!RG.series)vue("R")}catch(e){}}
 async function chargerReglages(){const z=document.getElementById("zR");
  try{RG=await (await fetch("api/reglages")).json();majOnglets();rendreReglages()}
  catch(e){z.innerHTML=`<div class="vide">Connexion impossible<br><br><button class="btn ghost" onclick="chargerReglages()">Réessayer</button></div>`}}
@@ -2297,7 +2306,8 @@ function lignesBibs(){const sav=String(RG.valeurs.films_bibliotheques||"").split
 function basculerServeur(){const j=document.querySelector('#zR [data-k="serveur"]:checked').value==="jellyfin";
  document.getElementById("bPlex").hidden=j;document.getElementById("bJelly").hidden=!j;const b=document.getElementById("bibs");if(b)b.innerHTML=lignesBibs()}
 function rendreReglages(){const v=RG.valeurs,j=v.serveur==="jellyfin",P={"1month":"30 derniers jours","3month":"3 derniers mois","6month":"6 derniers mois","12month":"12 derniers mois"};
- let h=RG.complet?"":`<div class="reg-info"><b>Bienvenue !</b> Pour commencer, remplis au moins ton serveur multimédia, Lidarr et le contact MusicBrainz, puis appuie sur « Enregistrer ». Le bouton « Tester la connexion » vérifie chaque service et remplit les menus.<br><b>Il manque :</b> ${RG.manque.map(esc).join(", ")}</div>`;
+ let h=RG.complet?"":RG.films||RG.series?`<div class="reg-info"><b>Musique pas encore réglée</b> (facultatif). Il manque : ${RG.manque.map(esc).join(", ")}</div>`
+  :`<div class="reg-info"><b>Bienvenue !</b> Pour commencer, remplis ton serveur multimédia, puis au moins un service : Lidarr et le contact MusicBrainz (musique), Radarr (films) ou Sonarr (séries). Appuie ensuite sur « Enregistrer ». Le bouton « Tester la connexion » vérifie chaque service et remplit les menus.<br><b>Pour la musique, il manque :</b> ${RG.manque.map(esc).join(", ")}</div>`;
  h+=bloc("Serveur multimédia","Découverte lit ce que tu écoutes pour te proposer des albums.",
   `<div class="choix">${radio("serveur","plex","Plex",!j)}${radio("serveur","jellyfin","Jellyfin / Emby",j)}</div>
   <div id="bPlex"${j?" hidden":""}>${inp("plex_url","Adresse de Plex","Ex. http://192.168.1.10:32400")}${inp("plex_token","Jeton Plex","Le « X-Plex-Token » du compte propriétaire du serveur. Clé déjà enregistrée : laisse le champ vide pour la garder.")}${btnTest("plex")}</div>
@@ -2426,19 +2436,43 @@ class Gestion(BaseHTTPRequestHandler):
             return self.envoyer(401, "Connexion requise : passe par ton proxy d'authentification.", "text/plain; charset=utf-8")
         return self.envoyer(200, PAGE_CONNEXION.replace("__ERREUR__", ""), "text/html; charset=utf-8")
 
+    def adresse(self):
+        """Adresse du visiteur. X-Forwarded-For n'est cru que s'il vient d'un proxy du réseau local, et on n'en garde que
+        la DERNIÈRE adresse : celle qu'a ajoutée ce proxy (les précédentes peuvent être inventées par le visiteur)."""
+        ip = self.client_address[0]
+        fwd = self.headers.get("X-Forwarded-For")
+        if fwd and re.match(r"(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|::1$|fd|fc)", ip):
+            return fwd.split(",")[-1].strip() or ip
+        return ip
+
+    def meme_origine(self):
+        """Protection contre les requêtes envoyées par un AUTRE site ouvert dans le navigateur (CSRF) : un navigateur
+        indique toujours l'origine d'une requête POST ; les scripts (curl, Python) n'en envoient pas."""
+        if self.headers.get("Sec-Fetch-Site") in ("cross-site", "same-site"):
+            return False
+        origine = self.headers.get("Origin")
+        if not origine:
+            return True
+        hotes = {self.headers.get("Host", ""), *(h.strip() for h in (self.headers.get("X-Forwarded-Host") or "").split(","))} - {""}
+        return urllib.parse.urlparse(origine).netloc in hotes
+
     def connexion(self):
-        ip = self.headers.get("X-Forwarded-For", self.client_address[0]).split(",")[0].strip()
-        _essais[ip] = [t for t in _essais[ip] if time.time() - t < 600]
+        ip = self.adresse()
         n = int(self.headers.get("Content-Length") or 0)
         mdp = (urllib.parse.parse_qs(self.rfile.read(min(n, 4096)).decode(errors="replace")).get("mdp") or [""])[0]
-        if len(_essais[ip]) >= 10:
-            return self.envoyer(429, PAGE_CONNEXION.replace("__ERREUR__", "Trop d'essais : réessaie dans quelques minutes"), "text/html; charset=utf-8")
-        if not mdp_correct(mdp):
-            _essais[ip].append(time.time())
-            time.sleep(1)
-            log("connexion refusée depuis", ip)
-            return self.envoyer(401, PAGE_CONNEXION.replace("__ERREUR__", "Mot de passe incorrect"), "text/html; charset=utf-8")
-        _essais.pop(ip, None)
+        trop = PAGE_CONNEXION.replace("__ERREUR__", "Trop d'essais : réessaie dans quelques minutes")
+        with _verrou_connexion:
+            for k in (ip, "*"):
+                _essais[k] = [t for t in _essais[k] if time.time() - t < 600]
+            if len(_essais[ip]) >= ESSAIS_MAX or len(_essais["*"]) >= ESSAIS_MAX_TOTAL:
+                return self.envoyer(429, trop, "text/html; charset=utf-8")
+            if not mdp_correct(mdp):
+                _essais[ip].append(time.time())
+                _essais["*"].append(time.time())
+                time.sleep(1)                       # dans le verrou : les essais suivants attendent aussi
+                log("connexion refusée depuis", ip)
+                return self.envoyer(401, PAGE_CONNEXION.replace("__ERREUR__", "Mot de passe incorrect"), "text/html; charset=utf-8")
+            _essais.pop(ip, None)
         sur = "; Secure" if self.headers.get("X-Forwarded-Proto") == "https" else ""
         self.send_response(303)
         self.send_header("Location", "./")
@@ -2542,6 +2576,9 @@ class Gestion(BaseHTTPRequestHandler):
 
     def do_POST(self):
         p = urllib.parse.urlparse(self.path).path
+        if not self.meme_origine():
+            log("requête refusée : envoyée par un autre site", self.headers.get("Origin") or self.headers.get("Sec-Fetch-Site"))
+            return self.envoyer(403, "requête refusée : elle vient d'un autre site", "text/plain; charset=utf-8")
         if p == "/connexion":
             return self.connexion()
         if not self.autorise():
@@ -2584,7 +2621,7 @@ class Gestion(BaseHTTPRequestHandler):
             if not series_actives():
                 return self.envoyer(400, json.dumps({"ok": False, "message": "Onglet Séries non configuré"}, ensure_ascii=False))
             if p == "/api/series/recharger":
-                en_fond(series.recalculer)
+                en_fond(series.recalculer, os.path.exists(SERIES_FICHIER))
                 return self.envoyer(200, json.dumps({"ok": True, "message": "Recalcul demandé : nouvelles propositions dans quelques minutes"}, ensure_ascii=False))
             try:
                 t = int(corps.get("tmdb", 0))

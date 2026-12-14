@@ -27,7 +27,8 @@ Tout se règle depuis la page **Réglages** (⚙) : aucun fichier à modifier.
 | **Films** *(facultatif)* | Propositions pour faire grandir la bibliothèque de films (objectif réglable), via Radarr |
 | **Séries** *(facultatif)* | Séries proches de celles que vous regardez, ajoutées à Sonarr en un geste |
 
-Les onglets Films et Séries n'apparaissent que lorsqu'ils sont réglés.
+Les onglets Films et Séries n'apparaissent que lorsqu'ils sont réglés. Chaque partie est indépendante : on peut utiliser
+seulement les films ou les séries, sans Lidarr.
 
 ## Comment sont choisis les albums
 
@@ -87,7 +88,8 @@ sont réglés. Les propositions sont recalculées **chaque mardi** (et avec le b
 
 - point de départ : les séries de votre bibliothèque, les plus regardées d'abord ;
 - recommandations de l'API officielle de TMDB, regroupées par « Parce que tu regardes… » ;
-- exclusions : séries déjà possédées, déjà dans Sonarr, ou marquées « Pas intéressé ».
+- exclusions : séries déjà possédées, déjà dans Sonarr, ou marquées « Pas intéressé » ;
+- **« Recharger »** remplace les propositions ; celles qui n'ont pas été demandées sont écartées pendant 6 mois.
 
 Une série demandée est ajoutée à Sonarr tout de suite. Par défaut, **seule la première saison** est téléchargée
 (réglable : toutes les saisons, premier épisode, nouveaux épisodes).
@@ -116,7 +118,8 @@ Pitchfork (facultatif) : télécharger `reviews.csv` du jeu de données sur Hugg
 
 ## Installation
 
-Prérequis : Docker Compose, **Lidarr**, et **Plex ou Jellyfin** (Emby fonctionne aussi en général).
+Prérequis : Docker Compose, **Plex ou Jellyfin** (Emby fonctionne aussi en général), et au moins un service :
+**Lidarr** (musique), **Radarr** (films) ou **Sonarr** (séries).
 Facultatif : **Prowlarr** (vérification de la qualité, recherche de secours), **Radarr** (onglet Films),
 **Sonarr** + clé TMDB (onglet Séries).
 
@@ -145,10 +148,12 @@ Sans mot de passe, Découverte est ouverte à toute personne qui peut joindre la
 ou réglez une protection dans **Réglages → Accès** :
 
 - **mot de passe** (au moins 8 caractères, enregistré seulement sous forme d'empreinte PBKDF2 ; session de 90 jours,
-  10 essais par 10 minutes au plus) ;
+  10 essais ratés par adresse et 30 en tout par 10 minutes au plus, un essai à la fois) ;
 - ou **connexion par un proxy** (Authelia, Authentik…) : nom de l'en-tête transmis, par ex. `Remote-User`. À n'utiliser
   que si la page n'est joignable **que** par ce proxy ;
 - **clé API** pour vos scripts : en-tête `X-Api-Key`.
+
+Les actions envoyées par un autre site ouvert dans le navigateur sont toujours refusées.
 
 Mot de passe oublié :
 
