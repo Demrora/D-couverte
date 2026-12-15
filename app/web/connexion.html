@@ -1,0 +1,18 @@
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Découverte</title><link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icone-180.png"><meta name="theme-color" content="#0d0f14">
+<style>:root{color-scheme:dark light;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0d0f14;color:#eef0f4}
+@media (prefers-color-scheme: light){body{background:#f4f5f9;color:#161a22}form{background:#fff!important}input{background:#f4f5f9!important;color:#161a22!important}}
+form{background:#161a22;padding:28px;border-radius:22px;width:min(340px,86vw);display:grid;gap:14px;box-shadow:0 10px 40px #0004}
+.logo{width:56px;height:56px;border-radius:16px;background:linear-gradient(135deg,#7c5cff,#ff5c8a);display:grid;place-items:center;margin:0 auto}
+.logo i{width:22px;height:22px;border-radius:50%;border:5px solid #fff}h1{margin:0;text-align:center;font-size:22px}
+input{font:inherit;font-size:16px;padding:12px 14px;border-radius:12px;border:1px solid #ffffff22;background:#0d0f14;color:#eef0f4}
+button{font:inherit;font-weight:700;padding:12px;border:0;border-radius:12px;background:#7c5cff;color:#fff;cursor:pointer}
+p{margin:0;color:#e5484d;text-align:center;font-size:14px;min-height:1em}</style></head><body>
+<form method="post" action="connexion"><div class="logo"><i></i></div><h1>Découverte</h1>
+<input type="password" name="mdp" placeholder="Mot de passe" autocomplete="current-password" autofocus required>
+<button>Se connecter</button><p>__ERREUR__</p></form>
+<script>if(navigator.language&&!navigator.language.startsWith("fr")){document.documentElement.lang="en";
+document.querySelector("input").placeholder="Password";document.querySelector("button").textContent="Sign in";
+const p=document.querySelector("p");if(p.textContent)p.textContent=p.textContent.startsWith("Trop")?"Too many attempts, try again in a few minutes":"Wrong password"}</script>
+</body></html>

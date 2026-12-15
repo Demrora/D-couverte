@@ -8,6 +8,8 @@ Les notes MusicBrainz (membres) et la popularité Deezer sont lues par Découver
 Aucun site dont les conditions interdisent la lecture automatique n'est utilisé."""
 import csv, datetime, json, os, re, time, unicodedata, urllib.error, urllib.parse, urllib.request
 
+from fichiers import ecrire_json, lire_json
+
 REQUETE = '''SELECT ?rg ?score ?par ?parLabel WHERE { ?a wdt:P436 ?rg ; p:P444 ?st . ?st ps:P444 ?score .
 OPTIONAL { ?st pq:P447 ?par . ?par rdfs:label ?parLabel . FILTER(lang(?parLabel) = "en") } }'''
 MUSIQUE = {"AllMusic": 5, "Metacritic": 100, "Album of the Year": 100, "AnyDecentMusic?": 10, "Pitchfork": 10, "Rolling Stone": 5,
@@ -69,11 +71,11 @@ def mettre_a_jour(data, ua):
     f_wd = os.path.join(brut, "wikidata.json")
     w = wikidata(ua)
     if w:
-        json.dump(w, open(f_wd, "w", encoding="utf-8"), ensure_ascii=False)
+        ecrire_json(f_wd, w)
     elif not os.path.exists(f_wd):
         log("Wikidata indisponible, réessai la semaine prochaine"); return
     wd = {}
-    for rg, notes in json.load(open(f_wd, encoding="utf-8")).items():
+    for rg, notes in lire_json(f_wd, {}).items():
         for valeur, source in notes:
             if source not in MUSIQUE:                    # notes de films, de jeux, source inconnue : écartées
                 continue
@@ -83,16 +85,16 @@ def mettre_a_jour(data, ua):
     pf, f_pf = {}, os.path.join(brut, "pitchfork.csv")
     if os.path.exists(f_pf):
         csv.field_size_limit(10 ** 9)
-        for r in csv.DictReader(open(f_pf, encoding="utf-8", errors="replace")):
-            try:
-                n = float(r["rating"])
-            except Exception:
-                continue
-            for art in re.split(r"\s*/\s*", r.get("artist") or ""):
-                k = cle(art) + "|" + cle(r.get("album"))
-                if cle(art) and cle(r.get("album")) and k not in pf:
-                    pf[k] = [n, (r.get("reviewer") or "").strip(), (r.get("reviewed") or "")[-4:]]
+        with open(f_pf, encoding="utf-8", errors="replace") as fichier:
+            for r in csv.DictReader(fichier):
+                try:
+                    n = float(r["rating"])
+                except (KeyError, TypeError, ValueError):   # ligne sans note
+                    continue
+                for art in re.split(r"\s*/\s*", r.get("artist") or ""):
+                    k = cle(art) + "|" + cle(r.get("album"))
+                    if cle(art) and cle(r.get("album")) and k not in pf:
+                        pf[k] = [n, (r.get("reviewer") or "").strip(), (r.get("reviewed") or "")[-4:]]
     sortie = os.path.join(data, "notes-albums.json")
-    json.dump({"maj": datetime.date.today().isoformat(), "wd": wd, "pf": pf}, open(sortie + ".tmp", "w", encoding="utf-8"), ensure_ascii=False)
-    os.replace(sortie + ".tmp", sortie)
+    ecrire_json(sortie, {"maj": datetime.date.today().isoformat(), "wd": wd, "pf": pf})     # écriture atomique
     log(f"Wikidata : {len(wd)} albums notés ; Pitchfork : {len(pf)} albums")

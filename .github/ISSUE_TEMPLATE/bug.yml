@@ -1,0 +1,49 @@
+name: Problème / Bug
+description: Quelque chose ne marche pas comme prévu (FR ou EN)
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "⚠️ Ne collez jamais de clé d'API, de jeton ni de mot de passe ici. / Never paste API keys, tokens or passwords here."
+  - type: textarea
+    id: quoi
+    attributes:
+      label: Que se passe-t-il ? / What happens?
+      description: Ce que vous avez fait, ce que vous attendiez, ce qui s'est passé.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version de Découverte / Version
+      description: Visible dans le journal au démarrage (« Découverte 3.x sur le port … »).
+    validations:
+      required: true
+  - type: dropdown
+    id: serveur
+    attributes:
+      label: Serveur multimédia / Media server
+      options: [Plex, Jellyfin, Emby]
+    validations:
+      required: true
+  - type: checkboxes
+    id: services
+    attributes:
+      label: Services réglés / Configured services
+      options:
+        - label: Lidarr
+        - label: Prowlarr
+        - label: Radarr
+        - label: Sonarr
+        - label: TMDB
+  - type: dropdown
+    id: installation
+    attributes:
+      label: Installation
+      options: [Docker (ghcr.io), Docker (image construite moi-même), Sans Docker / Without Docker]
+  - type: textarea
+    id: journal
+    attributes:
+      label: Journal / Logs
+      description: "`docker compose logs --tail 100 decouverte` — relisez-le avant de le coller."
+      render: text

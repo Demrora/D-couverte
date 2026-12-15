@@ -1,0 +1,18 @@
+name: Idée / Feature request
+description: Proposer une amélioration (FR ou EN)
+labels: [idée]
+body:
+  - type: textarea
+    id: besoin
+    attributes:
+      label: Le besoin / The need
+      description: Quel problème cette idée résout-elle ?
+    validations:
+      required: true
+  - type: textarea
+    id: idee
+    attributes:
+      label: L'idée / The idea
+  - type: markdown
+    attributes:
+      value: "Rappel : seulement des API officielles, pas d'aspiration de sites web (scraping). / Official APIs only, no scraping."

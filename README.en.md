@@ -55,7 +55,7 @@ The album is only marked “available” once it is **complete**.
 
 ## Movies
 
-The Movies tab appears when Radarr is set up. Suggestions are recalculated **every Monday** (and with the “Refresh”
+The Movies tab appears when **Radarr** and a **TMDB key** (free, the same one as for TV shows) are set up. Suggestions are recalculated **every Monday** (and with the “Refresh”
 button) by `app/films.py`, inside the container: no cron job or script to install.
 
 - Adjustable **goal** (1,000 movies by default), counted on the movie libraries you choose.
@@ -69,8 +69,11 @@ button) by `app/films.py`, inside the container: no cron job or script to instal
   few searches only if there is room (simultaneous downloads, free disk space, NAS responding: all adjustable).
   A download stuck for 24 h does not count; from 3 stuck downloads, the queue pauses.
 
-Movie data comes from the public metadata API used by Radarr (`api.radarr.video`), with a 60-day cache and a pause
-between requests. The first calculation can take an hour.
+Movie data comes from the **official TMDB API** (60-day cache, short pause between requests).
+**IMDb ratings** come from the [official IMDb dataset](https://developer.imdb.com/non-commercial-datasets/)
+(`title.ratings.tsv.gz`), downloaded once a week; this data is for **personal, non-commercial use** only. If that file
+cannot be reached, the TMDB rating is used instead (the movie sheet then says “TMDB”).
+The first calculation can take an hour.
 
 ### Personal lists
 
@@ -115,7 +118,8 @@ Ratings are updated **every Sunday** by `app/notes_albums.py`, inside the contai
 
 Requirements: Docker Compose, **Plex or Jellyfin** (Emby usually works too), and at least one service: **Lidarr**
 (music), **Radarr** (movies) or **Sonarr** (TV shows).
-Optional: **Prowlarr** (quality check, fallback search), **Radarr** (Movies tab), **Sonarr** + TMDB key (TV shows tab).
+Optional: **Prowlarr** (quality check, fallback search), **Radarr** + TMDB key (Movies tab), **Sonarr** +
+TMDB key (TV shows tab).
 
 1. Add the service from [`app/compose-extrait.yaml`](app/compose-extrait.yaml) to your `docker-compose.yaml`
    (image `ghcr.io/demrora/d-couverte:latest`) and adapt the host paths on the left.
@@ -126,7 +130,8 @@ Optional: **Prowlarr** (quality check, fallback search), **Radarr** (Movies tab)
    - enter the **Lidarr** address and key, “Test the connection”: the profile and folder menus fill in;
    - choose the **quality**: “Lossless only” or “Any quality”;
    - optional: **Prowlarr** (then mark indexers as “Preferred” or “Ignored”);
-   - optional: **Radarr** for the Movies tab, **Sonarr** and the **TMDB** key for the TV shows tab;
+   - optional: the free **TMDB** key, needed by the Movies and TV shows tabs;
+   - optional: **Radarr** for the Movies tab, **Sonarr** for the TV shows tab;
    - optional: **notifications** and **password**;
    - enter a **contact for MusicBrainz** (required by their service), then **Save**.
 5. The first calculation starts (a few minutes). It then runs every night.
@@ -170,19 +175,36 @@ To test without downloading anything: variable `SANS_TACHES=1`.
 ## Repository layout
 
 ```
-app/app.py            server, web page, album suggestions, settings, access, notifications
-app/films.py          Movies tab: suggestions and download queue
-app/series.py         TV shows tab: suggestions (TMDB) and adding to Sonarr
+app/app.py            web server: one small function per address (/api/...), GET and POST tables
+app/config.py         constants and current settings (read everywhere as C.NAME)
+app/reglages.py       Settings page: list of settings, saving, service tests
+app/acces.py          password, sessions, attempt limit
+app/base.py           SQLite database, cache, HTTP calls, log
+app/musique.py        listening history (Plex / Jellyfin) and album suggestions
+app/services.py       calls to Deezer, MusicBrainz and Lidarr
+app/demandes.py       album requests to Lidarr, tracking, wishlist
+app/secours.py        album release checks, fallback search (Prowlarr)
+app/video.py          Radarr and Sonarr glue (requests, queue, arrivals)
+app/films.py          Movies tab: suggestions (TMDB + IMDb ratings), download queue
+app/series.py         TV shows tab: suggestions (TMDB)
+app/tmdb.py           TMDB API calls
+app/jellyfin.py       paged reading of Jellyfin
 app/notes_albums.py   album score (Wikidata, Pitchfork)
+app/notifications.py  notifications (ntfy, Discord, Telegram)
+app/taches.py         background tasks (nightly calculations, download tracking, clean-up)
+app/page.py           builds the web page; home-screen install
 app/langues.py        English translation of the page
+app/fichiers.py       reading and writing JSON files
+app/web/              the page: index.html, style.css, app.js, connexion.html
 app/exemples/         example personal lists
 app/env.exemple       optional variables (starting values for the settings)
 app/compose-extrait.yaml   Docker Compose service
+tests/                automated tests, with fake services (see CONTRIBUTING.md)
 docs/                 screenshots
-Dockerfile            Docker image (published by .github/workflows/image.yml)
+Dockerfile            Docker image (published by .github/workflows/image.yml once tests pass)
 ```
 
-The code and its comments are in French. Everything is standard Python: nothing to install.
+The code and its comments are in French. Everything is standard Python: nothing to install. Tests: `python3 -m unittest discover -s tests`.
 
 ## Licence
 

@@ -6,6 +6,7 @@ LABEL org.opencontainers.image.title="Découverte" \
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 DB=/data/decouverte.db PORT=8689
 COPY app/*.py /app/
 COPY app/exemples /app/exemples
+COPY app/web /app/web
 RUN mkdir -p /data && chown 1000:1000 /data
 USER 1000:1000
 VOLUME /data

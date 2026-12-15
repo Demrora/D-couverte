@@ -1,0 +1,52 @@
+<!doctype html><html lang="fr"><head><meta charset="utf-8">__I18N__
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Découverte</title>
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Découverte"><meta name="theme-color" content="#0d0f14">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%237c5cff'/%3E%3Ccircle cx='50' cy='50' r='28' fill='none' stroke='white' stroke-width='8'/%3E%3Ccircle cx='50' cy='50' r='7' fill='white'/%3E%3C/svg%3E">
+<link rel="apple-touch-icon" href="icone-180.png"><link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="style.css"></head><body data-v="D">
+<div id="vueD">
+<section class="hero"><div class="hero-h"><div class="logo"><i></i></div>
+<div><h1>Découverte</h1><div class="sous" id="sous">Albums choisis d'après tes écoutes</div></div><div class="esp"></div>
+<button class="btn ghost" id="bR" onclick="rafraichir()">↻ <span class="txt">Rafraîchir</span></button></div>
+<div class="onglets"><button class="onglet on" data-o="s" onclick="onglet('s')">Suggestions</button><button class="onglet" data-o="d" onclick="onglet('d')">Mes demandes<b id="nD" hidden></b></button></div>
+<div class="prog" id="prog" hidden><span class="spin"></span><span id="progT"></span></div></section>
+<main id="g"></main>
+</div>
+<div id="vueS" hidden>
+<section class="hero"><div class="hero-h"><div class="logo"><i></i></div>
+<div><h1>Liste de souhaits</h1><div class="sous" id="sousS">Cherche un artiste ou directement un album</div></div><div class="esp"></div></div>
+<div class="onglets"><button class="onglet on" data-so="r" onclick="sousOnglet('r')">Rechercher</button><button class="onglet" data-so="l" onclick="sousOnglet('l')">Ma liste<b id="nL" hidden></b></button></div>
+<div class="onglets" id="modeR" style="margin-top:0"><button class="onglet on" data-m="artiste" onclick="choisirMode('artiste')">Par artiste</button><button class="onglet" data-m="album" onclick="choisirMode('album')">Par album</button><button class="onglet" data-m="morceau" onclick="choisirMode('morceau')">Par morceau</button></div>
+<form class="recherche" id="fR" onsubmit="event.preventDefault();chercher()"><input id="q" type="search" placeholder="Nom d'un artiste…" autocomplete="off" enterkeyhint="search"><button class="btn prim" type="submit">Chercher</button></form>
+</section>
+<div id="zS"></div>
+</div>
+<div id="vueF" hidden>
+<section class="hero"><div class="hero-h"><div class="logo"><i></i></div>
+<div><h1>Films</h1><div class="sous" id="sousF">Propositions de films pour ta bibliothèque</div></div><div class="esp"></div></div>
+<div class="onglets"><button class="onglet on" data-sf="p" onclick="sousF('p')">Propositions<b id="nFP" hidden></b></button><button class="onglet" data-sf="d" onclick="sousF('d')">Mes demandes<b id="nFD" hidden></b></button></div></section>
+<div class="films-tete" id="teteF"></div>
+<div id="zF"><div class="prog" style="padding:0 16px"><span class="spin"></span>Chargement des propositions…</div></div>
+</div>
+<div id="vueT" hidden>
+<section class="hero"><div class="hero-h"><div class="logo"><i></i></div>
+<div><h1>Séries</h1><div class="sous" id="sousT">Des séries proches de celles que tu regardes</div></div><div class="esp"></div></div>
+<div class="onglets"><button class="onglet on" data-st="p" onclick="sousT('p')">Propositions<b id="nTP" hidden></b></button><button class="onglet" data-st="d" onclick="sousT('d')">Mes demandes<b id="nTD" hidden></b></button></div></section>
+<div class="films-tete" id="teteT"></div>
+<div id="zT"><div class="prog" style="padding:0 16px"><span class="spin"></span>Chargement des propositions…</div></div>
+</div>
+<div id="vueR" hidden>
+<section class="hero"><div class="hero-h"><div class="logo"><i></i></div>
+<div><h1>Réglages</h1><div class="sous">Connexion à ton serveur multimédia et à tes outils de téléchargement</div></div><div class="esp"></div></div></section>
+<div id="zR"><div class="prog" style="padding:0 16px"><span class="spin"></span>Chargement…</div></div>
+</div>
+<nav class="barre"><button id="tD" class="on" onclick="vue('D')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg>Découverte</button>
+<button id="tS" onclick="vue('S')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 21s-7.5-4.6-9.3-9.2C1.5 8.6 3.6 5 7.2 5c2 0 3.6 1.1 4.8 2.7C13.2 6.1 14.8 5 16.8 5c3.6 0 5.7 3.6 4.5 6.8C19.5 16.4 12 21 12 21z"/></svg>Liste de souhaits</button>
+<button id="tF" onclick="vue('F')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 9h4M3 15h4M17 9h4M17 15h4"/></svg>Films</button>
+<button id="tT" hidden onclick="vue('T')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="14" rx="2"/><path d="M8 2l4 4 4-4"/></svg>Séries</button>
+<button id="tR" onclick="vue('R')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Réglages</button></nav>
+<div class="voile" id="voile" onclick="if(event.target===this)fermer()"><div class="fiche" id="fiche"></div></div>
+<div class="toast" id="toast"></div>
+<script src="app.js"></script></body></html>

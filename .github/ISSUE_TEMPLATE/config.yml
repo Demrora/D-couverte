@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Faille de sécurité / Security issue
+    url: https://github.com/Demrora/D-couverte/security/advisories/new
+    about: Signalement privé, à ne pas publier dans un ticket. / Private report, not a public issue.

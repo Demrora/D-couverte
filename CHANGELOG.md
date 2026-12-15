@@ -1,0 +1,72 @@
+# Journal des versions
+
+Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Les numéros suivent `MAJEUR.MINEUR`.
+*English: see the commit messages, or ask your favourite translator — every entry is short.*
+
+## 3.2 — 2026-12
+
+### ⚠️ À faire en mettant à jour
+- L'onglet **Films** demande maintenant une **clé TMDB** (gratuite, la même que pour les séries) :
+  Réglages → bloc « TMDB ». Sans elle, l'onglet Films disparaît jusqu'à ce qu'elle soit saisie.
+
+### Changé
+- Fiches de films : **API officielle de TMDB** au lieu de l'API interne de Radarr (`api.radarr.video`), qui n'est pas
+  une API publique. Le cache est 10 fois plus léger.
+- Notes IMDb : **jeu de données officiel d'IMDb** (`title.ratings.tsv.gz`, usage personnel), téléchargé chaque
+  semaine. S'il est inaccessible, la note TMDB sert à la place et la fiche l'indique.
+- La clé TMDB a son propre bloc dans les Réglages (films et séries).
+- Lecture et écriture des fichiers JSON regroupées (`app/fichiers.py`) : écriture atomique, fichier abîmé ignoré
+  proprement au lieu de faire échouer un calcul.
+
+### Code
+- `app.py` (2 700 lignes) découpé en modules par thème ; la page web est dans `app/web/` (HTML, CSS, JavaScript
+  séparés et lisibles) au lieu d'une grande chaîne Python. Le serveur a une petite fonction par adresse.
+- Plus de requête SQL assemblée avec des noms venus de l'extérieur (liste fixe de colonnes) ; connexions SQLite
+  toujours fermées ; erreurs attendues nommées au lieu de « toute erreur » quand elles étaient ignorées sans trace.
+- Annotations de types sur les fonctions publiques.
+
+### Ajouté
+- Page compressée (gzip) : environ 4 fois moins de données à charger sur téléphone.
+- Ménage hebdomadaire du cache dans la base (les réponses de plus de 45 jours sont effacées).
+- Jellyfin lu par pages de 500 (films, séries, épisodes vus) : les grosses bibliothèques ne saturent plus rien.
+- Adresses de MusicBrainz et Deezer réglables (`MUSICBRAINZ_API`, `DEEZER_API`), comme `TMDB_API`.
+- **Tests automatiques** (`tests/`, 40 tests, Python standard) avec de faux Plex, Jellyfin, Lidarr, Prowlarr, Radarr,
+  Sonarr, TMDB, MusicBrainz, ntfy et Discord : rien ne sort sur Internet. Ils tournent sur GitHub à chaque envoi.
+- Un test vérifie que chaque texte de la page a sa traduction anglaise.
+- `CHANGELOG.md`, `CONTRIBUTING.md`, `SECURITY.md`, modèles de signalement GitHub.
+
+### Corrigé
+- Notifications **ntfy** vers un serveur installé dans un sous-dossier (`https://exemple.fr/ntfy/sujet`) : erreur 401.
+- Infobulle « Déjà demandé » non traduite en anglais.
+
+### Sécurité
+- Actions GitHub épinglées par leur identifiant exact (SHA) ; l'image n'est construite que si les tests passent.
+
+## 3.1 — 2026-12-14
+
+### Sécurité
+- Formulaires protégés contre les requêtes venant d'un autre site (CSRF).
+- Limite d'essais de mot de passe impossible à contourner avec l'en-tête `X-Forwarded-For` ; essais simultanés ralentis.
+
+### Changé
+- Les onglets Films et Séries fonctionnent sans Lidarr (sans la musique).
+- « Recharger » les séries écarte les anciennes propositions pendant 6 mois, comme pour les films.
+
+## 3.0 — 2026-12-14
+
+### Ajouté
+- Image Docker multi-architecture publiée sur `ghcr.io`.
+- Mot de passe facultatif, clé d'API, connexion derrière un proxy d'authentification.
+- Onglet **Séries** (Sonarr + TMDB).
+- Notifications (ntfy, Discord, Telegram).
+- Application installable sur l'écran d'accueil du téléphone.
+- Version anglaise de la page.
+
+## 2.9 — 2026-12-14
+- Onglet Films et notes des albums calculés dans l'application (plus de script à installer).
+
+## 2.8 — 2026-12-14
+- Page Réglages, prise en charge de Jellyfin, choix de la qualité.
+
+## 2.7 — 2026-12-14
+- Première version publiée.

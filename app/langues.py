@@ -39,7 +39,7 @@ EN_EXACT = {
     "Cherche un artiste et demande un album.": "Search for an artist and request an album.",
     "Ta liste est vide.": "Your list is empty.", "Tape au moins 2 lettres": "Type at least 2 letters",
     "Retirer de la liste": "Remove from list", "Retiré": "Removed", "Annuler": "Cancel",
-    "Aucun fichier n'est supprimé.": "No file is deleted.", "Demander": "Request", "Demande impossible": "Request failed",
+    "Aucun fichier n'est supprimé.": "No file is deleted.", "Demander": "Request", "Déjà demandé": "Already requested", "Demande impossible": "Request failed",
     "Demande refusée": "Request refused", "Fait": "Done", "Réessayer": "Try again",
     # films
     "Top 10 des propositions": "Top 10 suggestions", "les mieux notées": "highest rated", "Tout demander": "Request all",
@@ -96,8 +96,11 @@ EN_EXACT = {
         "The MusicBrainz music database asks every program that queries it for a way to contact its user.",
     "Ton adresse e-mail (ou l'adresse d'une page web)": "Your e-mail address (or a web page address)",
     "Envoyée uniquement à MusicBrainz, dans chaque requête": "Only sent to MusicBrainz, with each request",
-    "Fait apparaître l'onglet Films : des propositions pour faire grandir ta bibliothèque, recalculées chaque lundi, envoyées à Radarr quelques-unes à la fois.":
-        "Shows the Movies tab: suggestions to grow your library, recalculated every Monday, sent to Radarr a few at a time.",
+    "Fait apparaître l'onglet Films (avec la clé TMDB) : des propositions pour faire grandir ta bibliothèque, recalculées chaque lundi, envoyées à Radarr quelques-unes à la fois.":
+        "Shows the Movies tab (with the TMDB key): suggestions to grow your library, recalculated every Monday, sent to Radarr a few at a time.",
+    "pour les films et les séries": "for movies and TV shows",
+    "La base de films et de séries TMDB fournit les fiches, les affiches et les recommandations des onglets Films et Séries.":
+        "The TMDB movie and TV database provides the details, posters and recommendations of the Movies and TV shows tabs.",
     "Adresse de Radarr": "Radarr address", "Profil de qualité des films": "Movie quality profile", "Dossier des films": "Movie folder",
     "Dossier des films d'animation": "Animated movie folder", "Le même dossier": "Same folder",
     "Objectif (nombre de films)": "Goal (number of movies)", "Les propositions visent ce nombre de films dans la bibliothèque": "Suggestions aim for this many movies in the library",
@@ -111,8 +114,8 @@ EN_EXACT = {
     "Chemin DANS le conteneur, par ex. un dossier du NAS : en pause s'il ne répond pas": "Path INSIDE the container, e.g. a NAS folder: paused if it does not respond",
     "Tes listes personnelles (franchises suivies, rubriques à thème, films exclus…) : fichier films/listes.json dans le dossier de données, créé au premier calcul.":
         "Your personal lists (followed franchises, themed sections, excluded movies…): file films/listes.json in the data folder, created on the first calculation.",
-    "Fait apparaître l'onglet Séries : des séries proches de celles que tu regardes, ajoutées à Sonarr en un geste.":
-        "Shows the TV shows tab: shows similar to the ones you watch, added to Sonarr in one tap.",
+    "Fait apparaître l'onglet Séries (avec la clé TMDB) : des séries proches de celles que tu regardes, ajoutées à Sonarr en un geste.":
+        "Shows the TV shows tab (with the TMDB key): shows similar to the ones you watch, added to Sonarr in one tap.",
     "Clé TMDB": "TMDB key",
     "Gratuite : crée un compte sur themoviedb.org → Paramètres → API. La « clé d'API » ou le « jeton d'accès en lecture » conviennent.":
         "Free: create an account on themoviedb.org → Settings → API. The “API key” or the “read access token” both work.",
@@ -229,7 +232,7 @@ EN_MOTIFS = [
     [r"^complète « (.+) » \(tu en as (\d+)\)$", "completes “$1” (you have $2)"],
     [r"^de (.+) \(tu as (\d+) de ses films, (\d+) vus\)$", "by $1 (you have $2 of their movies, $3 watched)"],
     [r"^avec (.+) \(tu as (\d+) de ses films\)$", "with $1 (you have $2 of their movies)"],
-    [r"^classique : IMDb ", "classic: IMDb "], [r"^sorti en (\d+) : IMDb ", "released in $1: IMDb "],
+    [r"^classique : ", "classic: "], [r"^sorti en (\d+) : ", "released in $1: "],
     [r"proche de « ([^»]+) »", "similar to “$1”"], [r"lié à ", "related to "],
     [r"^Pas intéressée?$", "Not interested"],
 ]
