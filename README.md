@@ -30,9 +30,10 @@ Tout se règle depuis la page **Réglages** (⚙) : aucun fichier à modifier.
 - En **français** ou en **anglais** (langue du navigateur, ou à choisir dans les réglages).
 - S'**installe sur l'écran d'accueil** du téléphone comme une application (Safari : Partager → « Sur l'écran d'accueil »).
 
-<!-- Captures d'écran : déposer les images dans docs/ puis décommenter
-![Découverte](docs/musique.png) ![Liste de souhaits](docs/souhaits.png) ![Films](docs/films.png) ![Séries](docs/series.png)
--->
+<p align="center">
+  <img src="docs/captures/musique.png" width="300" alt="Suggestions d'albums">
+  <img src="docs/captures/films.png" width="300" alt="Onglet Films">
+</p>
 
 ## Les onglets
 
@@ -255,7 +256,7 @@ app/exemples/         exemple de listes personnelles
 app/env.exemple       variables facultatives (valeurs de départ des réglages)
 app/compose-extrait.yaml   service Docker Compose
 tests/                tests automatiques, avec de faux services (voir CONTRIBUTING.md)
-docs/                 captures d'écran
+docs/captures/        captures d'écran
 Dockerfile            image Docker (publiée par .github/workflows/image.yml après les tests)
 ```
 

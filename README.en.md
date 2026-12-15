@@ -29,9 +29,10 @@ Everything is set up from the **Settings** page (⚙): no file to edit.
 - In **English** or **French** (browser language, or chosen in the settings).
 - Can be **installed on your phone's home screen** like an app (Safari: Share → “Add to Home Screen”).
 
-<!-- Screenshots: put the images in docs/ then uncomment
-![Discover](docs/musique.png) ![Wishlist](docs/souhaits.png) ![Movies](docs/films.png) ![TV shows](docs/series.png)
--->
+<p align="center">
+  <img src="docs/captures/musique.png" width="300" alt="Album suggestions">
+  <img src="docs/captures/films.png" width="300" alt="Movies tab">
+</p>
 
 ## Tabs
 
@@ -248,7 +249,7 @@ app/exemples/         example personal lists
 app/env.exemple       optional variables (starting values for the settings)
 app/compose-extrait.yaml   Docker Compose service
 tests/                automated tests, with fake services (see CONTRIBUTING.md)
-docs/                 screenshots
+docs/captures/        screenshots
 Dockerfile            Docker image (published by .github/workflows/image.yml once tests pass)
 ```
 
