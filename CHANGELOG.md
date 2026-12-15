@@ -3,6 +3,29 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Les numéros suivent `MAJEUR.MINEUR`.
 *English: see the commit messages, or ask your favourite translator — every entry is short.*
 
+## 3.4 — 2026-12
+
+### Corrigé
+- Version anglaise : un statut suivi d'un détail (« Introuvable · aucune version lossless… ») et l'erreur affichée
+  sous les suggestions restaient en français, comme « En file d'attente · 3e » (films) et « Plex répond · aucune
+  bibliothèque de musique trouvée ».
+- Une trentaine de messages du serveur (progression du calcul, détails des demandes, erreurs) n'avaient pas de
+  traduction anglaise : ils en ont une.
+
+### Ajouté
+- Au démarrage, si Découverte ne peut pas écrire dans `/data` (dossier créé en root par Docker), il s'arrête avec un
+  message clair qui donne la commande à lancer, au lieu d'une erreur SQLite.
+- README : section **Mettre à jour** (commandes, sauvegarde de `/data`, clé TMDB depuis la 3.2, choisir une version
+  précise de l'image) et explication de la ligne `user:` du compose.
+- Image Docker : une version publiée (étiquette `v3.4`) donne aussi l'image `ghcr.io/demrora/d-couverte:3.4`.
+- **Tests** : chaque message du serveur affiché dans la page doit avoir sa traduction anglaise ; recherche de secours
+  chez les indexeurs (versions gardées ou écartées, indexeurs préférés et ignorés, liste noire de Lidarr, refus de
+  Lidarr) ; pastille « FLAC » ; dossier `/data` non accessible. 66 tests en tout.
+
+### Sécurité
+- **Dependabot** propose chaque mois les mises à jour des actions GitHub et de l'image de base Python.
+- Actions Docker mises à jour (fin de Node.js 20 sur GitHub).
+
 ## 3.3 — 2026-12
 
 ### Changé

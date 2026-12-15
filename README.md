@@ -146,6 +146,10 @@ Facultatif : **Prowlarr** (vérification de la qualité, recherche de secours), 
 1. Ajouter le service de [`app/compose-extrait.yaml`](app/compose-extrait.yaml) à votre `docker-compose.yaml`
    (image `ghcr.io/demrora/d-couverte:latest`) et adapter les chemins de gauche.
 2. `docker compose up -d decouverte`, puis ouvrir `http://<votre-serveur>:8689`.
+   Le conteneur tourne avec l'utilisateur `1000:1000` (ligne `user:` du compose) et doit pouvoir écrire dans le dossier
+   monté sur `/data`. Si ce dossier n'existait pas, Docker l'a créé en root : Découverte s'arrête alors avec un message
+   qui donne la commande à lancer (`sudo chown -R 1000:1000 ./config/decouverte`). Vous pouvez aussi mettre dans
+   `user:` le propriétaire de vos dossiers (souvent le même que pour vos autres conteneurs).
 3. *Sans Docker* : un Python 3 récent suffit (testé avec 3.13) — `DB=./decouverte.db python3 app/app.py`.
 4. La page **Réglages** s'ouvre toute seule au premier lancement :
    - choisir **Plex** ou **Jellyfin**, saisir l'adresse et la clé, puis « Tester la connexion » ;
@@ -157,11 +161,29 @@ Facultatif : **Prowlarr** (vérification de la qualité, recherche de secours), 
    - facultatif : **Sonarr** pour l'onglet Séries ;
    - facultatif : **notifications** et **mot de passe** ;
    - saisir un **contact pour MusicBrainz** (exigé par leur service), puis **Enregistrer**.
-4. Le premier calcul démarre (quelques minutes). Il est ensuite refait chaque nuit.
+5. Le premier calcul démarre (quelques minutes). Il est ensuite refait chaque nuit.
 
 Les réglages sont enregistrés dans la base SQLite (`/data`). Les clés ne sont jamais réaffichées par la page, et une clé
 n'est jamais envoyée à une nouvelle adresse sans être ressaisie. Les variables de [`app/env.exemple`](app/env.exemple)
 restent possibles comme valeurs de départ.
+
+### Mettre à jour
+
+```bash
+docker compose pull decouverte
+```
+
+```bash
+docker compose up -d decouverte
+```
+
+Les réglages, les demandes et les caches restent dans `/data` : rien n'est perdu. Avant une mise à jour, une copie de ce
+dossier suffit comme sauvegarde (par exemple `cp -a ./config/decouverte ./config/decouverte.sauvegarde`). Lisez le
+[journal des versions](CHANGELOG.md) : depuis la 3.2, les onglets Films et Séries demandent une **clé TMDB** (gratuite)
+dans les Réglages.
+
+L'étiquette `latest` suit la dernière version. Pour choisir quand vous changez de version, indiquez-en une précise dans
+le compose, par exemple `ghcr.io/demrora/d-couverte:3.4`, et changez ce numéro quand vous le décidez.
 
 ### Accès et sécurité
 

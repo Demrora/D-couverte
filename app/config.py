@@ -3,7 +3,7 @@ les autres modules les lisent toujours sous la forme C.NOM (import config as C) 
 import os
 
 
-VERSION = "3.3"
+VERSION = "3.4"
 # Réglages modifiables dans la page « Réglages » (⚙) : voir REGLAGES et appliquer_reglages() plus bas.
 # Les valeurs ci-dessous ne sont que provisoires, avant la lecture de la base.
 SERVEUR, PLEX_URL, PLEX_TOKEN, JELLYFIN_URL, JELLYFIN_KEY, JELLYFIN_USER, MB_CONTACT = "plex", "", "", "", "", "", ""

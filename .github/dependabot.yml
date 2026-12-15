@@ -1,0 +1,15 @@
+# Propose chaque mois la mise à jour des actions GitHub (épinglées par SHA) dans une demande de fusion.
+# L'application n'a aucune dépendance Python ; l'image de base Docker est suivie aussi.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: monthly

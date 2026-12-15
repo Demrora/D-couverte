@@ -186,6 +186,20 @@ EN_EXACT = {
     "Cet album est encore surveillé par Lidarr. Faut-il aussi arrêter sa surveillance ?": "Lidarr is still monitoring this album. Stop monitoring it too?",
     "L'album sera retiré de ta liste.": "The album will be removed from your list.", "Retirer et arrêter la surveillance": "Remove and stop monitoring",
     "Français": "Français",
+    # messages du serveur (vérifiés par tests/test_traductions.py)
+    "requête invalide": "invalid request", "surveillance arrêtée": "monitoring stopped",
+    "mise à jour de la discographie dans Lidarr…": "updating the discography in Lidarr…",
+    "artiste introuvable dans Lidarr": "artist not found in Lidarr",
+    "album inconnu de Lidarr, même après mise à jour de l'artiste": "album unknown to Lidarr, even after refreshing the artist",
+    "album inconnu de Lidarr et artiste occupé (autre demande en cours) : réessayez plus tard":
+        "album unknown to Lidarr and artist busy (another request in progress): try again later",
+    "l'album ne reste pas surveillé dans Lidarr": "the album does not stay monitored in Lidarr",
+    "contrôle avant recherche échoué : d'autres albums se sont retrouvés surveillés (annulé)":
+        "check before search failed: other albums ended up monitored (cancelled)",
+    "téléchargement retiré (bloqué), aucune autre version": "download removed (blocked), no other release",
+    "sagas à compléter": "collections to complete", "rubriques thématiques": "themed sections",
+    "rubriques (acteurs, réalisateurs, classiques)": "sections (actors, directors, classics)", "titres et affiches": "titles and posters",
+    "albums déjà possédés": "albums you already own", "notes MusicBrainz des albums": "MusicBrainz album ratings",
 }
 
 # morceaux de phrases (texte construit avec des nombres, des dates ou des noms) : [motif, remplacement]
@@ -237,6 +251,18 @@ EN_MOTIFS = [
     [r"^classique : ", "classic: "], [r"^sorti en (\d+) : ", "released in $1: "],
     [r"proche de « ([^»]+) »", "similar to “$1”"], [r"lié à ", "related to "],
     [r"^Pas intéressée?$", "Not interested"],
+    # messages du serveur construits avec des valeurs (vérifiés par tests/test_traductions.py)
+    [r"^toujours (\d+)/(\d+) pistes : ", "still $1/$2 tracks: "], [r"aucune version lossless trouvée sur les indexeurs$", "no lossless release found on the indexers"],
+    [r"^classement des candidats \((\d+)/(\d+)\)$", "ranking candidates ($1/$2)"],
+    [r"^fiches des films possédés \((\d+)/(\d+)\)$", "details of owned movies ($1/$2)"],
+    [r"^albums déjà possédés \((\d+)/(\d+) artistes\)$", "albums you already own ($1/$2 artists)"],
+    [r"^nouveautés de (.+) \((\d+)/(\d+)\) — (\d+) trouvées$", "new releases by $1 ($2/$3) — $4 found"],
+    [r"^albums de (.+) \((\d+)/(\d+)\) — (\d+) trouvés$", "albums by $1 ($2/$3) — $4 found"],
+    [r"^réglages incomplets : ", "incomplete settings: "],
+    [r"^aucune écoute trouvée dans (.+) sur la période$", "no listening found in $1 for this period"],
+    [r"^TMDB répond avec l'erreur (\d+)$", "TMDB answered with error $1"],
+    [r" répond · ", " responds · "],
+    [r"^(\d+)er?$", "#$1"],                                                  # rang dans la file d'attente des films
 ]
 
 LANGUES = {"en": {"exact": EN_EXACT, "motifs": EN_MOTIFS}}

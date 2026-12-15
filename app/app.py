@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # modules voi
 import films, series      # modules voisins (même dossier)
 import config as C
 from config import DB, FILMS_FICHIER, PORT, REG, SERIES_FICHIER, VERSION
-from base import db, etat, init_db, log, migrer_db, verrou_db
+from base import db, etat, init_db, log, migrer_db, probleme_dossier, verrou_db
 from reglages import (appliquer_reglages, enregistrer_reglages, etat_reglages, films_actifs, manquants, series_actives, tester_service)
 from acces import SESSION_J, essayer_mot_de_passe, jeton_session, requete_autorisee
 from notifications import T, _envoyer_notif, canaux_notif
@@ -86,7 +86,7 @@ class Gestion(BaseHTTPRequestHandler):
         if p.startswith("/api/"):
             return self.envoyer(401, '{"erreur": "connexion requise"}')
         if not REG.get("mot_de_passe"):              # protection par proxy seulement, en-tête absent
-            return self.texte(401, "Connexion requise : passe par ton proxy d'authentification.")
+            return self.texte(401, "Connexion requise : passe par ton proxy d'authentification.\nLogin required: go through your authentication proxy.")
         return self.envoyer(200, PAGE_CONNEXION.replace("__ERREUR__", ""), HTML)
 
     def adresse(self):
@@ -425,7 +425,10 @@ class Gestion(BaseHTTPRequestHandler):
 
 
 def main():
-    os.makedirs(os.path.dirname(DB), exist_ok=True)
+    probleme = probleme_dossier(os.path.dirname(DB) or ".")
+    if probleme:                                      # message clair plutôt qu'une erreur SQLite incompréhensible
+        print(probleme, file=sys.stderr, flush=True)
+        sys.exit(1)
     init_db()
     migrer_db()
     if "--reinitialiser-acces" in sys.argv:           # secours : mot de passe oublié ou proxy mal réglé

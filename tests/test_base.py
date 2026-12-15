@@ -33,6 +33,23 @@ class TestBase(unittest.TestCase):
             restes = {r[0] for r in c.execute("SELECT cle FROM cache")}
         self.assertEqual(restes, {"notif:film:1", "serie-demandee:42", "mb:https://exemple/recent"})
 
+    def test_dossier_des_donnees(self):
+        self.assertIsNone(base.probleme_dossier(os.path.join(self.dossier.name, "nouveau")))     # créé au besoin
+        fichier = os.path.join(self.dossier.name, "fichier")
+        open(fichier, "w").close()
+        message = base.probleme_dossier(os.path.join(fichier, "data"))                          # impossible à créer
+        self.assertIn("chown", message)
+        self.assertIn("user:", message)
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root peut écrire partout")
+    def test_dossier_en_lecture_seule(self):
+        lecture = os.path.join(self.dossier.name, "lecture-seule")
+        os.mkdir(lecture, 0o555)                       # comme un dossier créé par Docker en root
+        try:
+            self.assertIn("PermissionError", base.probleme_dossier(lecture))
+        finally:
+            os.chmod(lecture, 0o755)
+
     def test_colonnes_des_demandes(self):
         with base.db() as c:
             c.execute("INSERT INTO demandes (mbid, statut) VALUES ('m1', 'demandé')")

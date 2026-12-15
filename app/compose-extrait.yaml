@@ -1,9 +1,9 @@
 # Service à ajouter dans un docker-compose.yaml. Tout se règle ensuite dans la page « Réglages ».
 services:
   decouverte:
-    image: ghcr.io/demrora/d-couverte:latest
+    image: ghcr.io/demrora/d-couverte:latest    # ou une version précise, ex. :3.4
     container_name: decouverte
-    user: "1000:1000"
+    user: "1000:1000"                           # doit pouvoir écrire dans le dossier monté sur /data (sinon : chown)
     environment:
       - TZ=Europe/Paris                         # votre fuseau horaire
     volumes:

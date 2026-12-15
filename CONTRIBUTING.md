@@ -24,7 +24,8 @@ Les tests démarrent l'application dans un sous-processus, contre de faux servic
 n'ont besoin ni d'Internet ni de Docker, et prennent une trentaine de secondes. Ils tournent aussi sur GitHub à chaque
 envoi et à chaque demande de fusion.
 
-Si vous ajoutez un texte à la page, ajoutez sa traduction dans `app/langues.py` : `tests/test_page.py` le vérifie.
+Si vous ajoutez un texte à la page, ou un message du serveur affiché dans la page, ajoutez sa traduction dans
+`app/langues.py` : `tests/test_page.py` et `tests/test_traductions.py` le vérifient.
 
 ## Proposer une modification
 1. Une modification = un sujet. Décrivez le problème et comment vous l'avez vérifié.

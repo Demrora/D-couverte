@@ -51,7 +51,7 @@ function carte(c, i) {
   const st = c.statut;
   const fini = !st || st === "erreur" || st === "introuvable";
   return `<article class="c" style="animation-delay:${Math.min(i, 20) * 25}ms"><div class="pochette" onclick="ouvrir('${c.mbid}')">${img(c)}
- ${c.annee ? `<span class="annee">${esc(c.annee)}</span>` : ""}${st ? `<div class="statut s-${st.replace(/ /g, "-")}">${LIB[st] || esc(st)}${c.detail && st !== "disponible" ? " · " + esc(c.detail) : ""}</div>` : ""}</div>
+ ${c.annee ? `<span class="annee">${esc(c.annee)}</span>` : ""}${st ? `<div class="statut s-${st.replace(/ /g, "-")}"><span>${LIB[st] || esc(st)}</span>${c.detail && st !== "disponible" ? " · <span>" + esc(c.detail) + "</span>" : ""}</div>` : ""}</div>
  <div class="corps"><div class="titre">${esc(c.titre)}</div><div class="artiste">${esc(c.artiste)}</div>
  <div class="chips">${c.flac ? `<span class="chip l">✓ FLAC dispo</span>` : ""}${
    (c.parce_que || []).length
@@ -120,9 +120,12 @@ async function charger() {
     const e = r.etat;
     document.getElementById("prog").hidden = !e.en_cours;
     document.getElementById("progT").textContent = e.progression || "";
-    document.getElementById("sous").textContent =
-      `${r.cartes.length} albums · écoutes des ${{ "1month": "30 derniers jours", "3month": "3 derniers mois", "6month": "6 derniers mois", "12month": "12 derniers mois" }[r.periode] || r.periode} · mis à jour le ${quand(e.calcul)}` +
-      (e.erreur ? " · ⚠ " + e.erreur : "");
+    const sous = document.getElementById("sous");
+    sous.textContent = `${r.cartes.length} albums · écoutes des ${{ "1month": "30 derniers jours", "3month": "3 derniers mois", "6month": "6 derniers mois", "12month": "12 derniers mois" }[r.periode] || r.periode} · mis à jour le ${quand(e.calcul)}`;
+    if (e.erreur) {
+      sous.append(" · ⚠ ");
+      sous.append(Object.assign(document.createElement("span"), { textContent: e.erreur })); // traduit à part
+    }
     document.getElementById("bR").disabled = e.en_cours;
     rendu();
   } catch (x) {
@@ -169,7 +172,7 @@ function ouvrir(m) {
   const fini = !st || st === "erreur" || st === "introuvable";
   document.getElementById("fiche").innerHTML =
     `<div class="fiche-h">${img(c)}<div><div class="sous">${esc(c.annee || "")}</div><h2>${esc(c.titre)}</h2><div class="artiste" style="font-size:15px">${esc(c.artiste)}</div>
- ${st ? `<div class="sous" style="margin-top:8px"><b>${LIB[st] || esc(st)}</b>${c.detail ? " · " + esc(c.detail) : ""}</div>` : ""}</div></div>
+ ${st ? `<div class="sous" style="margin-top:8px"><b>${LIB[st] || esc(st)}</b>${c.detail ? " · <span>" + esc(c.detail) + "</span>" : ""}</div>` : ""}</div></div>
  ${(c.parce_que || []).length ? `<div class="chips" style="margin-top:14px"><span class="chip l">${c.nouveaute ? "Nouveauté de" : "Parce que tu écoutes"}</span>${c.parce_que.map(p => `<span class="chip">${esc(p)}</span>`).join("")}</div>` : ""}
  ${(c.notes || []).length ? `<div class="notes"><div class="nt-g">${c.note ? `<b>★ ${String(c.note).replace(".", ",")}</b><span>/10 · indice composite (${c.notes.filter(n => n.note != null).length} source${c.notes.filter(n => n.note != null).length > 1 ? "s" : ""})</span>` : `<span>Pas assez de notes pour un indice</span>`}</div>${c.notes.map(n => `<div class="nt-l"><span>${esc(n.source)}</span><b>${esc(n.brut)}</b></div>`).join("")}</div>` : ""}
  <div class="liens"><a class="btn ghost" target="_blank" rel="noopener" href="${yt(c)}">▶ YouTube</a>
@@ -330,13 +333,13 @@ function ruban(f) {
 function carteF(f, i, rang) {
   const st = f.statut;
   return `<div class="fm" style="animation-delay:${Math.min(i, 12) * 25}ms">${rang ? `<span class="rg">${rang}</span>` : ""}<div class="af" onclick="ouvrirF(${f.tmdb})">${f.affiche ? `<img loading="lazy" src="${esc(f.affiche)}" alt="">` : ""}${ruban(f)}</div>
- <div class="co"><div class="etoile"><i>★</i>${noteF(f)}</div><div class="t">${esc(f.titre_fr)}</div><div class="m">${f.annee || ""}${f.duree ? " · " + duree(f.duree) : ""}</div>${st ? `<div class="stf">${LIB_F[st] || esc(st)}${st === "attente" && f.rang ? ` · ${f.rang}${f.rang === 1 ? "er" : "e"}` : ""}</div>` : ""}</div></div>`;
+ <div class="co"><div class="etoile"><i>★</i>${noteF(f)}</div><div class="t">${esc(f.titre_fr)}</div><div class="m">${f.annee || ""}${f.duree ? " · " + duree(f.duree) : ""}</div>${st ? `<div class="stf"><span>${LIB_F[st] || esc(st)}</span>${st === "attente" && f.rang ? ` · <span>${f.rang}${f.rang === 1 ? "er" : "e"}</span>` : ""}</div>` : ""}</div></div>`;
 }
 function ligneF(f) {
   const st = f.statut;
   return `<div class="rw" onclick="ouvrirF(${f.tmdb})"><div class="mi" style="width:46px;height:69px">${f.affiche ? `<img loading="lazy" src="${esc(f.affiche)}" alt="">` : ""}</div>
  <div class="tx"><b>${esc(f.titre_fr)}</b><span>★ ${noteF(f)} · ${f.annee || ""}${f.duree ? " · " + duree(f.duree) : ""}</span></div>
- <div class="st">${LIB_F[st] || esc(st)}${st === "attente" && f.rang ? ` · ${f.rang}${f.rang === 1 ? "er" : "e"}` : ""}</div></div>`;
+ <div class="st"><span>${LIB_F[st] || esc(st)}</span>${st === "attente" && f.rang ? ` · <span>${f.rang}${f.rang === 1 ? "er" : "e"}</span>` : ""}</div></div>`;
 }
 function ouvrirF(t) {
   const f = FILMS.films.find(x => x.tmdb === t);
@@ -692,7 +695,7 @@ function carteS(a, i) {
     nomArt = parAlbum ? a.artiste : ART.artiste,
     c = { mbid: a.mbid, artiste: nomArt, titre: a.titre };
   return `<article class="c" style="animation-delay:${Math.min(i, 20) * 25}ms"><div class="pochette">${img(c)}
- ${a.annee ? `<span class="annee">${esc(a.annee)}</span>` : ""}${st ? `<div class="statut s-${st.replace(/ /g, "-")}">${LIB_S[st] || esc(st)}${a.detail && !["disponible", "possede"].includes(st) ? " · " + esc(a.detail) : ""}</div>` : ""}</div>
+ ${a.annee ? `<span class="annee">${esc(a.annee)}</span>` : ""}${st ? `<div class="statut s-${st.replace(/ /g, "-")}"><span>${LIB_S[st] || esc(st)}</span>${a.detail && !["disponible", "possede"].includes(st) ? " · <span>" + esc(a.detail) + "</span>" : ""}</div>` : ""}</div>
  <div class="corps"><div class="titre">${esc(a.titre)}</div><div class="artiste">${parAlbum ? `<a href="#" onclick="event.preventDefault();ouvrirArtiste('${a.artiste_mbid}')" title="Voir la discographie">${esc(a.artiste)}</a> · ` : ""}${esc(a.type)}</div><div class="chips">${a.morceau ? `<span class="chip">♪ contient « ${esc(a.morceau)} »</span>` : ""}</div>
  <div class="acts" style="grid-template-columns:1fr auto">${libre ? `<button class="btn prim" onclick="demanderS('${a.mbid}',this,${parAlbum ? `'${a.artiste_mbid}'` : "null"})">Demander</button>` : `<span></span>`}
  <a class="btn ghost ico" title="Écouter sur YouTube" target="_blank" rel="noopener" href="${yt(c)}">▶</a></div></div></article>`;
@@ -745,7 +748,7 @@ async function chargerListe() {
         const k = coul[a.statut] || "#f5b84b";
         return `<div class="ligne-l"><div class="mini">${img(c)}</div><div class="tx"><div class="titre">${esc(a.titre)}</div>
   <div class="artiste">${esc(a.artiste)}${a.annee ? " · " + esc(a.annee) : ""} · demandé le ${dt(a.ts)}</div>
-  <span class="pastille" style="background:${k}33;color:${k}">${LIB_S[a.statut] || esc(a.statut)}${a.detail ? " · " + esc(a.detail) : ""}</span></div>
+  <span class="pastille" style="background:${k}33;color:${k}"><span>${LIB_S[a.statut] || esc(a.statut)}</span>${a.detail ? " · <span>" + esc(a.detail) + "</span>" : ""}</span></div>
   <button class="btn ghost ico" title="Retirer de la liste" onclick="demanderRetrait('${a.mbid}')">✕</button></div>`;
       }).join("")}</div>`
     : `<div class="vide">Ta liste est vide.<br>Cherche un artiste et demande un album.</div>`;

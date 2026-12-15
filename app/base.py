@@ -1,5 +1,5 @@
 """Outils communs : journal, base SQLite, cache, appels HTTP."""
-import contextlib, json, re, sqlite3, threading, time, unicodedata
+import contextlib, json, os, re, sqlite3, threading, time, unicodedata
 import urllib.error, urllib.parse, urllib.request
 from collections.abc import Iterator
 from typing import Any
@@ -38,6 +38,25 @@ def db() -> Iterator[sqlite3.Connection]:
             yield c
     finally:
         c.close()
+
+
+def probleme_dossier(dossier: str) -> str | None:
+    """None si le dossier des données (/data) existe ou peut être créé, et si on peut y écrire ; sinon un message qui dit
+    quoi faire. Cas courant : Docker a créé le dossier de l'hôte en root, alors que Découverte tourne en 1000:1000."""
+    test = os.path.join(dossier, ".ecriture-test")
+    try:
+        os.makedirs(dossier, exist_ok=True)
+        with open(test, "w") as f:
+            f.write("ok")
+        os.remove(test)
+        return None
+    except OSError as e:
+        qui = f"{os.getuid()}:{os.getgid()}" if hasattr(os, "getuid") else "?"
+        return (f"Impossible d'écrire dans {dossier} ({type(e).__name__}). Découverte tourne avec l'utilisateur {qui}.\n"
+                f"  Solution : sur l'hôte, donnez le dossier monté sur {dossier} à cet utilisateur, par exemple\n"
+                f"    sudo chown -R {qui} ./config/decouverte\n"
+                f"  ou mettez dans le compose « user: » avec le propriétaire du dossier (ex. user: \"1000:1000\"), puis relancez.\n"
+                f"Cannot write to {dossier}: give the mounted folder to user {qui} (chown), or set « user: » in the compose file.")
 
 
 def init_db() -> None:

@@ -141,6 +141,10 @@ TMDB key (TV shows tab).
 1. Add the service from [`app/compose-extrait.yaml`](app/compose-extrait.yaml) to your `docker-compose.yaml`
    (image `ghcr.io/demrora/d-couverte:latest`) and adapt the host paths on the left.
 2. `docker compose up -d decouverte`, then open `http://<your-server>:8689`.
+   The container runs as user `1000:1000` (the `user:` line of the compose file) and must be able to write to the folder
+   mounted on `/data`. If that folder did not exist, Docker created it as root: Découverte then stops with a message
+   giving the command to run (`sudo chown -R 1000:1000 ./config/decouverte`). You can also put the owner of your folders
+   in `user:` (often the same as for your other containers).
 3. *Without Docker*: a recent Python 3 is enough (tested with 3.13) — `DB=./decouverte.db python3 app/app.py`.
 4. The **Settings** page opens by itself on first launch:
    - choose **Plex** or **Jellyfin**, enter the address and key, then “Test the connection”;
@@ -156,6 +160,23 @@ TMDB key (TV shows tab).
 Settings are stored in the SQLite database (`/data`). Keys are never shown again by the page, and a key is never sent to
 a new address unless it is typed again. The variables in [`app/env.exemple`](app/env.exemple) can still be used as
 starting values (`LANGUE=en` for English).
+
+### Updating
+
+```bash
+docker compose pull decouverte
+```
+
+```bash
+docker compose up -d decouverte
+```
+
+Settings, requests and caches stay in `/data`: nothing is lost. Before updating, a copy of that folder is enough as a
+backup (for example `cp -a ./config/decouverte ./config/decouverte.backup`). Read the [changelog](CHANGELOG.md): since
+3.2, the Movies and TV shows tabs need a free **TMDB key** in the Settings.
+
+The `latest` tag follows the newest version. To choose when you change versions, set a precise one in the compose file,
+for example `ghcr.io/demrora/d-couverte:3.4`, and change that number when you decide to.
 
 ### Access and security
 
