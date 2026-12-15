@@ -3,7 +3,7 @@ les autres modules les lisent toujours sous la forme C.NOM (import config as C) 
 import os
 
 
-VERSION = "3.2"
+VERSION = "3.3"
 # Réglages modifiables dans la page « Réglages » (⚙) : voir REGLAGES et appliquer_reglages() plus bas.
 # Les valeurs ci-dessous ne sont que provisoires, avant la lecture de la base.
 SERVEUR, PLEX_URL, PLEX_TOKEN, JELLYFIN_URL, JELLYFIN_KEY, JELLYFIN_USER, MB_CONTACT = "plex", "", "", "", "", "", ""
@@ -21,7 +21,10 @@ DATA = os.path.dirname(DB) or "."
 FILMS_FICHIER = os.path.join(DATA, "films-propositions.json")     # calculé par films.py
 SERIES_FICHIER = os.path.join(DATA, "series-propositions.json")   # calculé par series.py
 NOTES_FICHIER = os.path.join(DATA, "notes-albums.json")           # calculé par notes_albums.py
-COURSES = os.environ.get("COURSES", "/courses/suivi-courses.csv")   # liste de courses externe (facultatif, lecture seule)
+# Albums à ne jamais proposer (fichier CSV facultatif, voir app/exemples/albums-exclus.exemple.csv).
+# COURSES et /courses/suivi-courses.csv : ancien nom et ancien chemin, encore reconnus pour les installations existantes.
+ALBUMS_EXCLUS = (os.environ.get("ALBUMS_EXCLUS") or os.environ.get("COURSES")
+                 or ("/courses/suivi-courses.csv" if os.path.exists("/courses/suivi-courses.csv") else "/data/albums-exclus.csv"))
 # Services publics (adresses réglables pour les tests ou un miroir)
 MUSICBRAINZ_API = os.environ.get("MUSICBRAINZ_API", "https://musicbrainz.org/ws/2/")
 DEEZER_API = os.environ.get("DEEZER_API", "https://api.deezer.com/")

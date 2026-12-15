@@ -5,8 +5,8 @@ from collections import defaultdict
 
 from fichiers import lire_json
 import config as C
-from config import ALBUMS_PAR_ARTISTE, COURSES, MUSIQUE, NB_SIMILAIRES, NB_TOP, NOTES_FICHIER, PAUSE_J, ROTATION_J
-from base import cache_get, cache_set, cle, db, etat, http_json, log, verrou_db
+from config import ALBUMS_EXCLUS, ALBUMS_PAR_ARTISTE, MUSIQUE, NB_SIMILAIRES, NB_TOP, NOTES_FICHIER, PAUSE_J, ROTATION_J
+from base import cache_get, cache_set, cle, db, etat, http_json, log, pause, verrou_db
 from services import FANS, deezer, deezer_albums, deezer_id, lidarr, mb, mb_url
 from reglages import manquants, nom_serveur
 from secours import versions_lossless
@@ -61,7 +61,7 @@ def plex_top_artistes(n):
 
 # ------------------------------------------------------------------ ce que je possède
 def possede():
-    """(artistes, albums) déjà présents : Lidarr (albums avec fichiers ou en cours) + dossiers de Musique-FLAC."""
+    """(artistes, albums) déjà présents : Lidarr (albums avec fichiers ou en cours) + dossiers de MUSIQUE_LOCALE."""
     albums_mbid, noms = set(), set()
     artistes = [(a["id"], a["artistName"]) for a in lidarr("artist")]
     for i, (aid, nom) in enumerate(artistes, 1):          # artiste par artiste : la liste complète dépasse 256 Mo
@@ -83,33 +83,34 @@ def possede():
     return albums_mbid, noms
 
 
-# ------------------------------------------------------------------ liste de courses : ne jamais la doubler
-_courses = {"mtime": None, "ids": set(), "noms": set()}
+# ------------------------------------------------------------------ albums à ne jamais proposer (fichier CSV facultatif)
+_exclus = {"mtime": None, "ids": set(), "noms": set()}
 
 
-def courses_exclues():
-    """Albums présents dans la liste de courses (tous statuts) : identifiants MusicBrainz + (artiste, titre) normalisés."""
+def albums_exclus() -> tuple[set, set]:
+    """Albums du fichier ALBUMS_EXCLUS (CSV, séparateur « ; ») : identifiants MusicBrainz (colonne mb_album_id) et
+    couples (artiste, album) normalisés (colonnes artiste/album, ou mb_artiste/mb_album). Relu quand il change."""
     import csv
     try:
-        m = os.path.getmtime(COURSES)
+        m = os.path.getmtime(ALBUMS_EXCLUS)
     except OSError:
-        return _courses["ids"], _courses["noms"]
-    if m != _courses["mtime"]:
+        return _exclus["ids"], _exclus["noms"]
+    if m != _exclus["mtime"]:
         ids, noms = set(), set()
-        with open(COURSES, encoding="utf-8-sig") as f:
+        with open(ALBUMS_EXCLUS, encoding="utf-8-sig") as f:
             for r in csv.DictReader(f, delimiter=";"):
                 if r.get("mb_album_id"):
                     ids.add(r["mb_album_id"])
                 for art, alb in ((r.get("mb_artiste"), r.get("mb_album")), (r.get("artiste"), r.get("album"))):
                     if art and alb:
                         noms.add((cle(art), cle(alb)))
-        _courses.update(mtime=m, ids=ids, noms=noms)
-        log(f"liste de courses relue : {len(ids)} albums identifiés, {len(noms)} noms")
-    return _courses["ids"], _courses["noms"]
+        _exclus.update(mtime=m, ids=ids, noms=noms)
+        log(f"albums exclus relus : {len(ids)} identifiants, {len(noms)} noms")
+    return _exclus["ids"], _exclus["noms"]
 
 
-def dans_courses(x):
-    ids, noms = courses_exclues()
+def est_exclu(x: dict) -> bool:
+    ids, noms = albums_exclus()
     return x["mbid"] in ids or (cle(x["artiste"]), cle(x["titre"])) in noms
 
 
@@ -157,7 +158,7 @@ def dispo_flac(artiste, album):
     except Exception as e:
         log("dispo flac", artiste, album, e); return False
     cache_set(k, {"ok": ok, "t": time.time()})
-    time.sleep(2)                                    # ménager les indexeurs
+    pause(2)                                    # ménager les indexeurs
     return ok
 
 
@@ -235,7 +236,7 @@ def nouveautes(mes, albums_mbid, noms, refus, demandes, vus):
             except Exception as e:
                 log("nouveautés musicbrainz", a, x["title"], e); continue
             if not rg or rg["mbid"] in vus or rg["mbid"] in albums_mbid or rg["mbid"] in refus \
-                    or (cle(rg["artiste"]), cle(rg["titre"])) in noms or (cle(a), cle(rg["titre"])) in noms or dans_courses(rg):
+                    or (cle(rg["artiste"]), cle(rg["titre"])) in noms or (cle(a), cle(rg["titre"])) in noms or est_exclu(rg):
                 continue
             if not dispo_flac(rg["artiste"], rg["titre"]):
                 continue
@@ -298,7 +299,7 @@ def calculer():
                 if not rg or rg["mbid"] in {c["mbid"] for c in cartes}:
                     continue
                 if rg["mbid"] in albums_mbid or rg["mbid"] in refus or (cle(rg["artiste"]), cle(rg["titre"])) in noms \
-                        or (cle(nom), cle(rg["titre"])) in noms or dans_courses(rg):
+                        or (cle(nom), cle(rg["titre"])) in noms or est_exclu(rg):
                     continue
                 if not dispo_flac(rg["artiste"], rg["titre"]):      # 2026-12-14 : on ne propose que ce qui existe en FLAC
                     continue
@@ -310,7 +311,7 @@ def calculer():
         with verrou_db, db() as c:
             c.execute("INSERT OR REPLACE INTO reco VALUES (1, ?, ?)", (json.dumps(cartes), time.time()))
             c.execute("DELETE FROM selection")              # nouvelle réserve -> nouvelle sélection du jour
-        etat["calcul"] = time.strftime("%d/%m à %H:%M")
+        etat["calcul"] = time.strftime("%Y-%m-%dT%H:%M")
         log(f"recommandations : {len(cartes)} albums")
     except Exception as e:
         etat["erreur"] = f"{type(e).__name__}: {e}"
@@ -337,7 +338,7 @@ def selection_du_jour():
         now = time.time()
         garder, libres = [], []
         for x in reserve:
-            if x["mbid"] in refus or x["mbid"] in dem or dans_courses(x):
+            if x["mbid"] in refus or x["mbid"] in dem or est_exclu(x):
                 continue
             v = vues.get(x["mbid"])
             if v and v["pause_jusqua"] and v["pause_jusqua"] > now:
@@ -379,7 +380,7 @@ def cartes_avec_statut():
         dem = {x["mbid"]: dict(x) for x in c.execute("SELECT * FROM demandes")}
         refus = {x["mbid"] for x in c.execute("SELECT mbid FROM refus")}
     reserve = {x["mbid"]: x for x in (json.loads(r["json"]) if r else [])}
-    cartes = [x for x in sel if x["mbid"] not in refus and not dans_courses(x)]
+    cartes = [x for x in sel if x["mbid"] not in refus and not est_exclu(x)]
     for x in cartes:
         d = dem.get(x["mbid"])
         x["statut"] = d["statut"] if d else ""

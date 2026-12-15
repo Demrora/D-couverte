@@ -172,7 +172,7 @@ def _recalculer(recharger=False):
     avant = lire_json(CFG["fichier"], {}).get("series", [])
     dans_sonarr = tvdb_a_moi - {s["tvdb"] for s in mes if s["tvdb"]}
     series += [x for x in avant if x["tvdb"] in dans_sonarr and x["tmdb"] not in {y["tmdb"] for y in series}]
-    doc = {"calcul": time.strftime("%d/%m/%Y"), "possedees": len(mes), "series": series}
+    doc = {"calcul": time.strftime("%Y-%m-%d"), "possedees": len(mes), "series": series}
     tmp = CFG["fichier"] + ".tmp"
     ecrire_json(tmp, doc)
     os.replace(tmp, CFG["fichier"])

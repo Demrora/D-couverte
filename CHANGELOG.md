@@ -3,6 +3,26 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Les numéros suivent `MAJEUR.MINEUR`.
 *English: see the commit messages, or ask your favourite translator — every entry is short.*
 
+## 3.3 — 2026-12
+
+### Changé
+- La « liste de courses » propre à une installation devient une **liste d'albums à ne jamais proposer**, documentée :
+  variable `ALBUMS_EXCLUS`, fichier CSV (voir `app/exemples/albums-exclus.exemple.csv`). L'ancien nom `COURSES` et
+  l'ancien chemin restent reconnus.
+- `GET /api/en-cours` et `GET /api/demandes` sont documentés comme API pour vos scripts (README).
+- Dates affichées partout de la même façon, dans la langue de la page (« 15 déc. 2026 » / « 15 Dec 2026 »).
+- Plus de mentions d'outils personnels dans les messages (« qBittorrent », « courses de nuit »…) ; deux messages
+  de suivi traduits en anglais.
+
+### Ajouté
+- **Tests de la partie musique** : calcul des suggestions (historique d'écoute, artistes similaires, exclusions) et
+  demandes à Lidarr. Ils vérifient les règles de sécurité : un nouvel artiste est ajouté sans surveillance ni
+  recherche, seul l'album demandé est surveillé puis cherché, rien n'est lancé si un autre album de l'artiste est
+  surveillé, et tout est dé-surveillé à l'arrivée. 47 tests en tout.
+
+### Sécurité
+- Actions GitHub `checkout` et `setup-python` mises à jour (fin de Node.js 20 sur GitHub).
+
 ## 3.2 — 2026-12
 
 ### ⚠️ À faire en mettant à jour

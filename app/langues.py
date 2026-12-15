@@ -190,12 +190,14 @@ EN_EXACT = {
 
 # morceaux de phrases (texte construit avec des nombres, des dates ou des noms) : [motif, remplacement]
 EN_MOTIFS = [
+    [r"^version prise = autre tome : (.+) \(laissée dans le client de téléchargement\)$", "release taken = another volume: $1 (left in the download client)"],
+    [r"^d'autres albums de cet artiste sont surveillés \(par un autre outil \?\) : ", "other albums by this artist are monitored (by another tool?): "],
     [r"^(\d+) albums · écoutes des ", "$1 albums · listening from the "],
     [r"30 derniers jours", "last 30 days"], [r"(\d+) derniers mois", "last $1 months"], [r" · mis à jour le jamais", " · never updated"],
     [r"^(\d+) films sur (\d+)$", "$1 of $2 movies"], [r" · demandé le ", " · requested on "],
     [r"^Recherche du morceau « ", "Searching for the track “"], [r"^Recherche de l'album « ", "Searching for the album “"], [r" »…$", "”…"],
     [r"^Aucun album trouvé pour « (.+) »\.$", "No album found for “$1”."], [r"^♪ contient « (.+) »$", "♪ contains “$1”"],
-    [r" · mis à jour le (\d+)/(\d+) à ", " · updated $1/$2 at "],
+    [r" · mis à jour le ", " · updated "],
     [r"^Propositions pour atteindre (\d+) films", "Suggestions to reach $1 movies"],
     [r"^/ (\d+) films dans ta bibliothèque", "/ $1 movies in your library"],
     [r"^(\d+) au départ$", "$1 at the start"], [r"^(\d+) arrivés$", "$1 arrived"], [r"^(\d+) demandés$", "$1 requested"],

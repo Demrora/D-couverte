@@ -15,6 +15,14 @@ etat = {"calcul": "jamais", "en_cours": False, "erreur": "", "progression": ""}
 dernier_mb = [0.0]
 
 
+ECHELLE_PAUSES = 1.0      # les tests la mettent à 0 : mêmes étapes, sans attendre
+
+
+def pause(secondes: float) -> None:
+    """Attente laissée à un service (Lidarr, MusicBrainz, indexeurs) entre deux étapes."""
+    time.sleep(secondes * ECHELLE_PAUSES)
+
+
 def log(*a: object) -> None:
     print(time.strftime("%F %T"), *a, flush=True)
 

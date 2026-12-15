@@ -21,6 +21,15 @@ const esc = s =>
     /[&<>"']/g,
     c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
   );
+// Dates : le serveur envoie AAAA-MM-JJ (ou AAAA-MM-JJTHH:MM) ; affichage dans la langue de la page.
+const LOCALE = () => (window.LANGUE === "en" ? "en-GB" : "fr-FR");
+function quand(s) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/.exec(String(s ?? ""));
+  if (!m) return String(s ?? "");
+  const d = new Date(+m[1], m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0));
+  const o = { day: "numeric", month: "short", year: "numeric" };
+  return m[4] ? d.toLocaleString(LOCALE(), { ...o, hour: "2-digit", minute: "2-digit" }) : d.toLocaleDateString(LOCALE(), o);
+}
 let D = { cartes: [], demandes: [] },
   O = "s";
 function teinte(s) {
@@ -112,7 +121,7 @@ async function charger() {
     document.getElementById("prog").hidden = !e.en_cours;
     document.getElementById("progT").textContent = e.progression || "";
     document.getElementById("sous").textContent =
-      `${r.cartes.length} albums · écoutes des ${{ "1month": "30 derniers jours", "3month": "3 derniers mois", "6month": "6 derniers mois", "12month": "12 derniers mois" }[r.periode] || r.periode} · mis à jour le ${e.calcul}` +
+      `${r.cartes.length} albums · écoutes des ${{ "1month": "30 derniers jours", "3month": "3 derniers mois", "6month": "6 derniers mois", "12month": "12 derniers mois" }[r.periode] || r.periode} · mis à jour le ${quand(e.calcul)}` +
       (e.erreur ? " · ⚠ " + e.erreur : "");
     document.getElementById("bR").disabled = e.en_cours;
     rendu();
@@ -262,7 +271,7 @@ function rendreFilms() {
   document.getElementById("teteF").innerHTML =
     `<div class="objF"><b>${pos + arr}</b><span>/ ${obj} films dans ta bibliothèque</span></div>
   <div class="jauge2" role="img" aria-label="${pos + arr} films sur ${obj}"><i style="width:${(100 * pos) / obj}%;background:var(--accent)"></i><i style="width:${(100 * arr) / obj}%;background:#3ccf8e"></i><i style="width:${(100 * dem) / obj}%;background:#f5c51866"></i></div>
-  <div class="jauge-l"><span><b style="background:var(--accent)"></b>${pos} au départ</span><span><b style="background:#3ccf8e"></b>${arr} arrivés</span><span><b style="background:#f5c51866"></b>${dem} demandés</span><span>Encore ${reste} · ${n} proposés · calcul du ${esc(d.calcul)}</span></div>
+  <div class="jauge-l"><span><b style="background:var(--accent)"></b>${pos} au départ</span><span><b style="background:#3ccf8e"></b>${arr} arrivés</span><span><b style="background:#f5c51866"></b>${dem} demandés</span><span>Encore ${reste} · ${n} proposés · calcul du ${esc(quand(d.calcul))}</span></div>
   <div class="films-actions" ${SF === "d" ? "hidden" : ""}>${n ? `<button class="btn prim" onclick="toutDemander(null,this)">Tout demander</button>` : ""}<button class="btn ghost" onclick="rechargerF(this)" ${d.recharge ? "disabled" : ""}>${d.recharge ? "Recalcul en cours…" : "🔄 Recharger"}</button><span>${d.recharge ? "Nouvelles propositions en préparation (quelques minutes). " : ""}${d.en_attente ? `${d.en_attente} en file d'attente : ils partent quelques-uns à la fois, quand le serveur a de la place.` : "Les films demandés partent quelques-uns à la fois, quand le serveur a de la place."}</span></div>`;
   let i = 0;
   if (SF === "d") {
@@ -466,7 +475,7 @@ function rendreSeries() {
   bD.textContent = DEM.length;
   bD.hidden = !DEM.length;
   document.getElementById("sousT").textContent =
-    `D'après les ${d.possedees} séries de ta bibliothèque · calcul du ${d.calcul}` +
+    `D'après les ${d.possedees} séries de ta bibliothèque · calcul du ${esc(quand(d.calcul))}` +
     (d.calcul_erreur ? " · ⚠ " + d.calcul_erreur : "");
   document.getElementById("teteT").innerHTML =
     ST === "d"
@@ -721,7 +730,7 @@ async function chargerListe() {
   majCompteur(LISTE);
   if (SO !== "l" || V !== "S") return;
   const z = document.getElementById("zS");
-  const dt = t => new Date(t * 1000).toLocaleDateString("fr-BE", { day: "numeric", month: "short", year: "numeric" });
+  const dt = t => new Date(t * 1000).toLocaleDateString(LOCALE(), { day: "numeric", month: "short", year: "numeric" });
   const coul = {
     "possede": "#3ccf8e",
     "disponible": "#3ccf8e",

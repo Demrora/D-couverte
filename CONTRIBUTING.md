@@ -20,7 +20,7 @@ Puis ouvrir http://localhost:8689 (variable `PORT` pour changer le port).
 ```bash
 python3 -m unittest discover -s tests -v
 ```
-Les tests démarrent l'application dans un sous-processus, contre de faux services (`tests/faux_services.py`). Ils
+Les tests démarrent l'application dans un sous-processus, contre de faux services (`tests/faux_services.py`, et `tests/faux_musique.py` pour Deezer, MusicBrainz et Lidarr). Ils
 n'ont besoin ni d'Internet ni de Docker, et prennent une trentaine de secondes. Ils tournent aussi sur GitHub à chaque
 envoi et à chaque demande de fusion.
 

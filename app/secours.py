@@ -31,7 +31,7 @@ def numero(jetons):
 
 
 def suite_suspecte(titre_voulu: str, titre_pris: str) -> bool:
-    """Vrai si la version prise est un AUTRE tome que l'album voulu (même règle que le script des courses)."""
+    """Vrai si la version prise est un AUTRE tome que l'album voulu ."""
     v, p = mots(titre_voulu), mots(titre_pris)
     tome_v, base = None, v
     for k in (2, 1):

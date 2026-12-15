@@ -9,6 +9,8 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
+import faux_musique as M
+
 CLE = "cle-ok"
 TMDB_CLE = "tmdb-ok"
 
@@ -65,6 +67,7 @@ class Etat:
         self.sonarr = {"series": [{"id": 1, "tvdbId": 9001, "title": "Déjà là", "statistics": {"episodeFileCount": 3}}], "ajouts": []}
         self.notifs = []
         self.imdb_disponible = True
+        M.LIDARR.reinitialiser()
 
 
 ETAT = Etat()
@@ -108,7 +111,7 @@ class Gestion(BaseHTTPRequestHandler):
         if p.startswith("/musicbrainz/ws/2/"):
             return self.musicbrainz(p[18:], q)
         if p.startswith("/deezer/"):
-            return self.rep({"data": []})
+            return self.rep(M.deezer(p[8:], q))
         if p == "/imdb/title.ratings.tsv.gz":
             return self.rep(_notes_imdb_gz(), type_="application/gzip") if ETAT.imdb_disponible else self.rep({}, 503)
         if not self.cle_ok():
@@ -129,6 +132,10 @@ class Gestion(BaseHTTPRequestHandler):
         if p == "release-group" and "artist" in q:
             groupes = MB_ALBUMS if q["artist"][0] == MB_ARTISTE["id"] else []
             return self.rep({"release-groups": groupes, "release-group-count": len(groupes)})
+        if p == "release-group" and M.musicbrainz_groupe((q.get("query") or [""])[0]) is not None:
+            return self.rep(M.musicbrainz_groupe((q.get("query") or [""])[0]))
+        if p.startswith("release-group/") and (q.get("inc") or [""])[0] == "ratings":
+            return self.rep(M.musicbrainz_note(p[14:]))
         if p == "release-group":
             trouves = [g | {"score": 100, "artist-credit": [{"artist": MB_ARTISTE}]} for g in MB_ALBUMS
                        if any(m in requete for m in g["title"].lower().split()) or "aurore" in requete]
@@ -169,6 +176,8 @@ class Gestion(BaseHTTPRequestHandler):
         self.rep({}, 404)
 
     def plex(self, p, q):
+        if p == "/status/sessions/history/all":
+            return self.rep(M.plex_historique())
         if p == "/library/sections":
             return self.rep({"MediaContainer": {"Directory": [{"type": "artist", "title": "Musique", "key": "1"},
                                                               {"type": "movie", "title": "Film", "key": "2"},
@@ -221,7 +230,8 @@ class Gestion(BaseHTTPRequestHandler):
             return self.rep([{"id": 1, "name": "Studio"}])
         if p == "/api/v1/rootfolder":
             return self.rep([{"path": "/music"}])
-        self.rep({}, 404)
+        r = M.LIDARR.get(p[8:], q)
+        return self.rep(r) if r is not None else self.rep({}, 404)
 
     def prowlarr(self, p, q):
         if p == "/api/v1/indexer":
@@ -277,6 +287,9 @@ class Gestion(BaseHTTPRequestHandler):
             return self.rep({}, 204 if "discord" in p else 200)
         if not self.cle_ok():
             return self.rep({}, 401)
+        if p.startswith("/lidarr/api/v1/"):
+            r = M.LIDARR.post(p[15:], d)
+            return self.rep(r) if r is not None else self.rep({}, 404)
         R, S = ETAT.radarr, ETAT.sonarr
         if p == "/radarr/api/v3/tag":
             t = {"id": 7, "label": d["label"]}
@@ -298,6 +311,9 @@ class Gestion(BaseHTTPRequestHandler):
     def do_PUT(self):
         p = urlparse(self.path).path
         d = self.corps()
+        if p.startswith("/lidarr/api/v1/") and self.cle_ok():
+            r = M.LIDARR.put(p[15:], d)
+            return self.rep(r) if r is not None else self.rep({}, 404)
         m = re.fullmatch(r"/radarr/api/v3/movie/(\d+)", p)
         if m and self.cle_ok():
             R = ETAT.radarr

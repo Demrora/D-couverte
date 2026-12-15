@@ -4,7 +4,7 @@ import urllib.error, urllib.parse, urllib.request
 from typing import Any
 
 import config as C
-from base import cache_get, cache_set, cle, dernier_mb, http_json, verrou_mb
+from base import cache_get, cache_set, cle, dernier_mb, http_json, pause, verrou_mb
 
 
 def deezer(chemin: str, ttl: float = 7 * 86400) -> Any:
@@ -16,12 +16,12 @@ def deezer(chemin: str, ttl: float = 7 * 86400) -> Any:
         try:
             v = http_json(url)
             if isinstance(v, dict) and (v.get("error") or {}).get("code") == 4:    # quota (50 requêtes / 5 s) : on patiente
-                time.sleep(6); continue
+                pause(6); continue
             break
         except Exception:
             if essai == 3: raise
-            time.sleep(3 * (essai + 1))
-    time.sleep(0.15)
+            pause(3 * (essai + 1))
+    pause(0.15)
     if isinstance(v, dict) and v.get("error"):
         raise RuntimeError(f"Deezer {chemin} : {v['error'].get('message')}")
     cache_set("dz:" + url, v)
@@ -60,7 +60,7 @@ def mb(chemin: str, ttl: float = 30 * 86400) -> dict:
         with verrou_mb:                                 # 1 requête par seconde maximum
             attente = 1.1 - (time.time() - dernier_mb[0])
             if attente > 0:
-                time.sleep(attente)
+                pause(attente)
             dernier_mb[0] = time.time()
             try:
                 v = http_json(url); break
@@ -70,7 +70,7 @@ def mb(chemin: str, ttl: float = 30 * 86400) -> dict:
                 if essai == 3: raise
             except Exception:
                 if essai == 3: raise
-        time.sleep(5 * (essai + 1))
+        pause(5 * (essai + 1))
     cache_set("mb:" + url, v)
     return v
 

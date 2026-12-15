@@ -37,7 +37,8 @@ Chaque nuit (et à la demande avec le bouton ↻) :
 1. **Vos artistes les plus écoutés** : historique de lecture Plex, ou Jellyfin / Emby, sur 3 mois (réglable).
 2. **Artistes similaires** : API publique Deezer (gratuite, sans clé).
 3. **Albums populaires** de ces artistes, identifiés dans **MusicBrainz** (albums studio uniquement).
-4. **Exclusions** : albums déjà possédés, refusés ou déjà demandés.
+4. **Exclusions** : albums déjà possédés, refusés ou déjà demandés, et ceux d'une liste facultative à vous
+   (variable `ALBUMS_EXCLUS`, fichier CSV : voir [`app/exemples/albums-exclus.exemple.csv`](app/exemples/albums-exclus.exemple.csv)).
 5. **Vérification de la qualité** (réglage « Sans perte uniquement ») : seuls les albums trouvables en FLAC/ALAC
    chez vos indexeurs (recherche Prowlarr) sont gardés. Avec « Toutes qualités », Lidarr décide selon son profil.
 6. **Nouveautés** : albums de moins d'un an de vos artistes, affichés en tête.
@@ -168,6 +169,16 @@ docker exec decouverte python3 /app/app.py --reinitialiser-acces
 puis `docker restart decouverte`.
 
 Pour tester sans rien télécharger : variable `SANS_TACHES=1`.
+
+### API pour vos scripts
+
+Avec l'en-tête `X-Api-Key` (si un accès protégé est réglé), en lecture :
+
+| Adresse | Contenu |
+|---|---|
+| `GET /api/en-cours` | albums demandés pas encore arrivés (artiste, album, statut, identifiants Lidarr) |
+| `GET /api/demandes` | toutes les demandes d'albums, tous statuts (identifiant MusicBrainz, artiste, album, statut) |
+| `GET /sante` | `{"ok": true}` si l'application répond (toujours public) |
 
 ### Où trouver les clés
 

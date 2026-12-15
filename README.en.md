@@ -36,7 +36,8 @@ Every night (and on demand with the ↻ button):
 1. **Your most-played artists**: play history from Plex, or Jellyfin / Emby, over 3 months (adjustable).
 2. **Similar artists**: public Deezer API (free, no key).
 3. **Popular albums** by those artists, identified in **MusicBrainz** (studio albums only).
-4. **Exclusions**: albums you already own, declined or already requested.
+4. **Exclusions**: albums you already own, declined or already requested, plus an optional list of your own
+   (`ALBUMS_EXCLUS` variable, CSV file: see [`app/exemples/albums-exclus.exemple.csv`](app/exemples/albums-exclus.exemple.csv)).
 5. **Quality check** (“Lossless only” setting): only albums available in FLAC/ALAC on your indexers (Prowlarr search)
    are kept. With “Any quality”, Lidarr decides according to its profile.
 6. **New releases**: albums less than a year old by your artists, shown first.
@@ -162,6 +163,16 @@ docker exec decouverte python3 /app/app.py --reinitialiser-acces
 then `docker restart decouverte`.
 
 To test without downloading anything: variable `SANS_TACHES=1`.
+
+### API for your scripts
+
+With the `X-Api-Key` header (when protected access is set up), read-only:
+
+| Address | Content |
+|---|---|
+| `GET /api/en-cours` | requested albums not arrived yet (artist, album, status, Lidarr ids) |
+| `GET /api/demandes` | every album request, any status (MusicBrainz id, artist, album, status) |
+| `GET /sante` | `{"ok": true}` when the app is up (always public) |
 
 ### Where to find the keys
 

@@ -4,7 +4,7 @@ import urllib.error, urllib.parse, urllib.request
 
 import config as C
 from config import MUSIQUE
-from base import cle, db, log, verrou_db, verrou_lidarr
+from base import cle, db, log, pause, verrou_db, verrou_lidarr
 from services import lidarr, mb
 from notifications import T, notifier
 from secours import recherche_secours, suite_suspecte
@@ -17,7 +17,7 @@ def verifier_prise(d, hist=None):
     for h in hist:
         if h["eventType"] == "grabbed" and h.get("albumId") == d["lidarr_album_id"] and h["date"] >= debut \
                 and suite_suspecte(d["album"], h["sourceTitle"]):
-            maj_demande(d["mbid"], statut="mauvais album", detail=f"version prise = autre tome : {h['sourceTitle'][:70]} (laissée dans qBittorrent)")
+            maj_demande(d["mbid"], statut="mauvais album", detail=f"version prise = autre tome : {h['sourceTitle'][:70]} (laissée dans le client de téléchargement)")
             log("MAUVAIS ALBUM", d["artiste"], d["album"], "->", h["sourceTitle"])
             demonitorer(d)
             return True
@@ -64,8 +64,8 @@ def attendre_lidarr(artiste_id):
                    and (c.get("body", {}).get("artistId") == artiste_id or artiste_id in (c.get("body", {}).get("artistIds") or []))]
         if not actives:
             break
-        time.sleep(5)
-    time.sleep(10)
+        pause(5)
+    pause(10)
 
 
 def nettoyer_piege(artiste_id, garder):
@@ -96,7 +96,7 @@ def _demander(carte):
                           "addOptions": {"monitor": "none", "searchForMissingAlbums": False}})
                 art = lidarr("artist", "POST", a)
                 log("artiste ajouté", art["artistName"], art["id"])
-                time.sleep(5)
+                pause(5)
                 attendre_lidarr(art["id"])                    # F1 : laisser Lidarr finir l'ajout
             alb = trouve(art["id"])
             if not alb:                                       # F3 : rafraîchissement ciblé, artiste NON surveillé
@@ -108,7 +108,7 @@ def _demander(carte):
                     a["metadataProfileId"] = carte["profil_meta"]
                     lidarr(f"artist/{art['id']}", "PUT", a)
                 lidarr("command", "POST", {"name": "RefreshArtist", "artistId": art["id"]})
-                time.sleep(5)
+                pause(5)
                 attendre_lidarr(art["id"])
                 alb = trouve(art["id"])
             if not alb:
@@ -121,13 +121,13 @@ def _demander(carte):
             nettoyer_piege(art["id"], autorises)                  # F2
             autres = [x["title"] for x in lidarr(f"album?artistId={art['id']}") if x["monitored"] and x["id"] not in autorises | {alb["id"]}]
             if autres:
-                raise RuntimeError("d'autres albums de cet artiste sont surveillés (courses de nuit ?) : " + ", ".join(autres[:5]))
+                raise RuntimeError("d'autres albums de cet artiste sont surveillés (par un autre outil ?) : " + ", ".join(autres[:5]))
             for essai in range(2):
                 a = lidarr(f"artist/{art['id']}")
                 a["monitored"] = True; a["monitorNewItems"] = "none"
                 lidarr(f"artist/{art['id']}", "PUT", a)
                 lidarr("album/monitor", "PUT", {"albumIds": [alb["id"]], "monitored": True})
-                time.sleep(20)                                     # contrôle différé
+                pause(20)                                     # contrôle différé
                 if lidarr(f"album/{alb['id']}")["monitored"] and lidarr(f"artist/{art['id']}")["monitored"]:
                     break
                 log("Lidarr a décoché l'album ou l'artiste après coup, nouvelle tentative", carte["titre"])
@@ -143,7 +143,7 @@ def _demander(carte):
         maj_demande(mbid, statut="demandé", detail=debut)
         log("demande lancée", carte["artiste"], carte["titre"])
         for _ in range(24):                                       # vérifier ce qui a été pris (autre tome ?)
-            time.sleep(5)
+            pause(5)
             if lidarr(f"command/{cmd['id']}")["status"] in ("completed", "failed", "aborted"):
                 break
         d = {"mbid": mbid, "artiste": carte["artiste"], "album": carte["titre"], "debut": debut,
@@ -153,7 +153,7 @@ def _demander(carte):
             if not any(h["eventType"] == "grabbed" and h.get("albumId") == alb["id"] and h["date"] >= debut for h in hist):
                 if recherche_secours(carte["artiste"], carte["titre"], C.PROWLARR, C.PROWLARR_KEY,
                                      lambda p, x: lidarr(p, "POST", x), lambda m: log(m), lambda p: lidarr(p)):
-                    time.sleep(15)
+                    pause(15)
                     verifier_prise(d)
     except Exception as e:
         maj_demande(mbid, statut="erreur", detail=str(e)[:300])
@@ -165,7 +165,7 @@ def demonitorer(d):
     with verrou_db, db() as c:
         autres = c.execute("SELECT COUNT(*) FROM demandes WHERE lidarr_artiste_id = ? AND mbid != ? AND statut IN ('demandé', 'en téléchargement')",
                            (d["lidarr_artiste_id"], d["mbid"])).fetchone()[0]
-    # l'artiste n'est dé-surveillé que si plus AUCUN album n'est surveillé chez lui (ex. courses de nuit en cours)
+    # l'artiste n'est dé-surveillé que si plus AUCUN album n'est surveillé chez lui (ex. surveillé par un autre outil)
     encore = any(x["monitored"] for x in lidarr(f"album?artistId={d['lidarr_artiste_id']}"))
     if not autres and not encore:
         a = lidarr(f"artist/{d['lidarr_artiste_id']}")
@@ -266,7 +266,7 @@ def discographie(artiste_mbid, tout=False):
         nom = mb(f"artist/{artiste_mbid}", ttl=30 * 86400).get("name", "")
     except (OSError, ValueError) as e:              # nom facultatif : la discographie s'affiche quand même
         log("souhaits : nom de l'artiste", artiste_mbid, e)
-    # ce que je possède déjà : albums Lidarr avec fichiers + dossiers de Musique-FLAC au nom de l'artiste
+    # ce que je possède déjà : albums Lidarr avec fichiers + dossiers de MUSIQUE_LOCALE au nom de l'artiste
     possedes_mbid, possedes_noms = set(), set()
     try:
         art = next((a for a in lidarr("artist") if a["foreignArtistId"] == artiste_mbid), None)

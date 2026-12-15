@@ -457,7 +457,7 @@ def main():
         r = c.execute("SELECT ts FROM reco WHERE id = 1").fetchone()
     vide = r is None
     if r:
-        etat["calcul"] = time.strftime("%d/%m à %H:%M", time.localtime(r["ts"]))
+        etat["calcul"] = time.strftime("%Y-%m-%dT%H:%M", time.localtime(r["ts"]))
     if os.environ.get("SANS_TACHES"):          # test : serveur seul, ni calcul ni suivi (aucune action dans Lidarr)
         log("mode test : tâches de fond désactivées")
     else:
