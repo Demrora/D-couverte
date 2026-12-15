@@ -2,9 +2,25 @@
 
 *[English version](README.en.md)*
 
-Application web auto-hébergée (une seule page, pensée pour le téléphone) qui **propose de la musique, des films et des
-séries à ajouter à une bibliothèque Plex ou Jellyfin**, puis les **fait télécharger automatiquement** par Lidarr
-(musique), Radarr (films) et Sonarr (séries).
+**Découverte recommande de nouveaux albums, films et séries d'après ce que vous écoutez et regardez vraiment**, puis
+les fait télécharger par votre suite *arr en un geste. Une sorte de « Pour vous » de plateforme de streaming, mais pour
+votre propre bibliothèque Plex ou Jellyfin.
+
+### Comment ça marche
+
+1. **Elle regarde votre utilisation** : les artistes que vous écoutez le plus dans Plex ou Jellyfin, les films et les
+   séries que vous avez vus.
+2. **Elle cherche ce qui vous manque** : artistes similaires et leurs meilleurs albums, suites de sagas commencées,
+   films et séries proches de vos préférés, sorties récentes bien notées. Tout ce que vous avez déjà, ou avez refusé,
+   est écarté.
+3. **Vous choisissez** sur votre téléphone : « Demander » (ou « Pas intéressé » pour un album ou une série).
+4. **Vos outils font le reste** : l'album part dans Lidarr, le film dans Radarr, la série dans Sonarr, qui le
+   cherchent chez vos indexeurs et le confient à votre client de téléchargement. Il arrive ensuite dans Plex ou
+   Jellyfin, et Découverte vous prévient (notification facultative).
+
+Les propositions sont recalculées chaque nuit (musique) ou chaque semaine (films, séries) : plus vous utilisez votre
+bibliothèque, plus elles vous ressemblent. Découverte ne télécharge rien elle-même : elle passe toujours par vos *arr,
+avec vos réglages de qualité.
 
 Pour qui ? Toute personne qui a un homelab avec la suite *arr et Plex ou Jellyfin.
 Tout se règle depuis la page **Réglages** (⚙) : aucun fichier à modifier.

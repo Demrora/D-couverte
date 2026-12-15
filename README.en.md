@@ -2,8 +2,24 @@
 
 *[Version française](README.md)*
 
-A self-hosted web app (a single page, designed for phones) that **suggests music, movies and TV shows to add to a Plex
-or Jellyfin library**, then **has them downloaded automatically** by Lidarr (music), Radarr (movies) and Sonarr (shows).
+**Découverte recommends new albums, movies and TV shows based on what you actually listen to and watch**, then has
+your *arr stack download them in one tap. Think of a streaming service's “For you” page, but for your own Plex or
+Jellyfin library.
+
+### How it works
+
+1. **It looks at your usage**: the artists you play most in Plex or Jellyfin, the movies and shows you have watched.
+2. **It finds what you are missing**: similar artists and their best albums, the rest of the movie series you started,
+   movies and shows close to your favourites, well-rated recent releases. Anything you already own, or declined, is
+   left out.
+3. **You choose** on your phone: “Request” (or “Not interested” for an album or a show).
+4. **Your tools do the rest**: the album goes to Lidarr, the movie to Radarr, the show to Sonarr, which search your
+   indexers and hand it to your download client. It then shows up in Plex or Jellyfin, and Découverte lets you know
+   (optional notification).
+
+Suggestions are recalculated every night (music) or every week (movies, shows): the more you use your library, the
+more they fit you. Découverte never downloads anything itself: it always goes through your *arr apps, with your quality
+settings.
 
 Who is it for? Anyone with a homelab running the *arr stack and Plex or Jellyfin.
 Everything is set up from the **Settings** page (⚙): no file to edit.
