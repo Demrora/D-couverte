@@ -1,5 +1,5 @@
 # Découverte : une seule image, Python standard, aucune dépendance.
-FROM python:3.13-alpine
+FROM python:3.15-alpine
 LABEL org.opencontainers.image.title="Découverte" \
       org.opencontainers.image.description="Suggestions de musique, films et séries pour Plex/Jellyfin, téléchargées par Lidarr, Radarr et Sonarr" \
       org.opencontainers.image.licenses="MIT"
